@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "attributions": [
+    {
+      "commit": "58a626d9d18bcfb4389cb4a57754441128d8b7af",
+      "worker": "OpenAI Codex [GPT-6.2 Sol Medium]",
+      "source": "The lead developer's statement in the Migration Coordinator session on 2026-11-27: \"78aa493 (Job study3_report_spend_labels) was done by GPT-6.2 Sol Medium 58a626d (Job study3_findings) was also GPT-6.2 Sol Medium\"",
+      "recorded": "2026-11-28T22:18Z"
+    },
+    {
+      "commit": "78aa49356afe077e28355d3745e2b128584a6189",
+      "worker": "OpenAI Codex [GPT-6.2 Sol Medium]",
+      "source": "The lead developer's statement in the Migration Coordinator session on 2026-11-27: \"78aa493 (Job study3_report_spend_labels) was done by GPT-6.2 Sol Medium 58a626d (Job study3_findings) was also GPT-6.2 Sol Medium\"",
+      "recorded": "2026-11-28T22:18Z"
+    }
+  ]
+}
