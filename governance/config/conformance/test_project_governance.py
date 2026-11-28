@@ -80,7 +80,7 @@ class DocumentedDefaultsTest(unittest.TestCase):
     def test_the_document_names_every_project_file_the_tools_read(self):
         text = DOCUMENT.read_text(encoding='utf-8')
         for path in (ac.PROJECT_TABLE, ac.PROJECT_POLICY, ac.PROJECT_PROFILES, ac.PROJECT_CONTRACT, ac.PROJECT_CONSTRAINTS,
-                     ac.PROJECT_DECISIONS, ac.PROJECT_RATIONALE, ac.FEATURES, ac.DEVLOG, ac.CITATIONS, ac.COMMIT_HISTORY, ac.FROZEN_MANIFEST, ac.SELECTOR_EXPECTATIONS,
+                     ac.PROJECT_DECISIONS, ac.PROJECT_RATIONALE, ac.FEATURES, ac.DEVLOG, ac.CITATIONS, ac.COMMIT_HISTORY, ac.COMMIT_WORKERS, ac.FROZEN_MANIFEST, ac.SELECTOR_EXPECTATIONS,
                      rp.PROJECT_GOLDEN):
             with self.subTest(path=path):
                 self.assertTrue(path.startswith(FOLDER))
@@ -88,7 +88,7 @@ class DocumentedDefaultsTest(unittest.TestCase):
 
 
     def test_absent_optional_overlays_do_not_supply_required_history_boundaries(self):
-        from governance.tests.lifecycle import test_commit_history_conformance as history
+        from governance.tools.lifecycle import commit_history as history
         text = DOCUMENT.read_text(encoding='utf-8')
         self.assertIn('its absence fails that test', text)
         self.assertNotIn('With every project file absent, the tools behave exactly as with the framework alone.', text)

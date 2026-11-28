@@ -137,23 +137,42 @@ export function groupImplementations(records, declared) {
 }
 
 // Commit metadata reflects the projection only: absent values stay unknown or omitted, and inferred
-// markers come from the record's inferredFields, never from browser-side inference.
+// markers come from the record's inferredFields, never from browser-side inference. A Worker the project
+// declared (workerAttribution) is marked as attributed, not inferred, and names the trailer's own value.
 export function commitMetadata(i) {
   const inferred = new Set(i.inferredFields ?? []);
+  const attribution = i.workerAttribution && typeof i.workerAttribution === 'object' ? i.workerAttribution : null;
   const fields = [
     {label:'Class', key:'classes', values:i.classes ?? [], optional:false},
     {label:'Subclass', key:'subclasses', values:i.subclasses ?? [], optional:true},
     {label:'Worker', key:'worker', values:i.worker ? [i.worker] : [], optional:false}
   ];
-  return fields.filter(f => f.values.length || !f.optional).map(f => ({
-    label: f.label,
-    value: f.values.length ? f.values.join(', ') : 'unknown',
-    inferred: f.values.length > 0 && inferred.has(f.key)
-  }));
+  return fields.filter(f => f.values.length || !f.optional).map(f => {
+    const attributed = f.key === 'worker' && f.values.length > 0 && attribution !== null;
+    return {
+      label: f.label,
+      value: f.values.length ? f.values.join(', ') : 'unknown',
+      inferred: f.values.length > 0 && inferred.has(f.key) && !attributed,
+      ...(attributed ? {attributed: trailerSays(attribution)} : {})
+    };
+  });
 }
-export const INFERRED_MARK = '†', DERIVED_MARK = '*';
+const trailerSays = a => typeof a.trailer === 'string' && a.trailer ? `the trailer says: ${a.trailer}` : 'the commit has no Worker trailer';
+export const INFERRED_MARK = '†', DERIVED_MARK = '*', ATTRIBUTED_MARK = '‡';
 export function commitMetadataHtml(i) {
-  return commitMetadata(i).map(f => `${f.label}: ${escape(f.value)}${f.inferred ? `<span class="inferred" title="Inferred from historical evidence">${INFERRED_MARK}</span>` : ''}`).join(' · ');
+  return commitMetadata(i).map(f => `${f.label}: ${escape(f.value)}${f.inferred ? `<span class="inferred" title="Inferred from historical evidence">${INFERRED_MARK}</span>` : ''}${f.attributed ? `<span class="attributed" title="${escape('Attributed by the project; ' + f.attributed)}">${ATTRIBUTED_MARK}</span>` : ''}`).join(' · ');
+}
+// A Worker the project declared for a commit whose trailer lacks the model: the declared value, the trailer's
+// own value beside it, when it was recorded and on whose word.
+export function workerAttributionText(i) {
+  const a = i.workerAttribution;
+  return a && typeof a === 'object' && i.worker ? `Worker attribution: ${i.worker}; ${trailerSays(a)}; recorded ${a.recorded ?? ''}; source: ${a.source ?? ''}` : '';
+}
+// A commit the project's declared history excepts says so, with the rules waived and the declared reason; the
+// waived fields above show the commit's tokens as written.
+export function historyExceptionText(i) {
+  const x = i.historyException;
+  return x && Array.isArray(x.rules) && x.rules.length ? `History exception (${x.rules.join(', ')}): ${x.reason ?? ''}` : '';
 }
 
 // Timestamps carry exactly the precision of their source (date, minute or second; never sub-second).
@@ -287,6 +306,17 @@ export function epicRow(entry) {
 export function dataSourceLabel(header) {
   const match = /^local; revision=([0-9a-f]{40}); generated=([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z); generator=([0-9a-f]{12}); head=(current|older)$/.exec(header ?? '');
   return match ? `LOCAL COPY GENERATED ${match[2].replace('T', ' ').replace('Z', ' UTC')} FROM ${match[1].slice(0, 12)} · ${match[4] === 'current' ? 'CURRENT WITH HEAD' : 'OLDER THAN HEAD, PRESS REFRESH'} · GENERATOR ${match[3]}` : 'SOURCE UNKNOWN';
+}
+// The dialog of a failed refresh: which copy the page still shows, and the cause exactly as the server gave it.
+// `result` is the server's reply, or null when none was read; nothing of it is kept after the dialog closes.
+export function refreshFailure(result, fallback) {
+  const copy = result?.copy;
+  const valid = copy && /^[0-9a-f]{40}$/.test(text(copy.revision)) &&
+    /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$/.test(text(copy.generated_at));
+  const kept = valid ? `The page still shows the local copy generated ${copy.generated_at.replace('T', ' ').replace('Z', ' UTC')} from ${copy.revision.slice(0, 12)}.`
+    : copy === null ? 'There is no local copy yet, so the page has no data to show.'
+    : 'The page still shows the data it showed before the refresh.';
+  return {title: 'Refresh failed', kept, cause: text(result?.message) || text(fallback) || 'No reason was given.'};
 }
 // The status light. The execution payload is versioned MAJOR.MINOR: any minor of major 1 is read, anything else is unknown.
 const LIGHT_TONES = {CLEAR: 'clear', OVERLAP: 'overlap', FROZEN: 'frozen', UNKNOWN: 'unknown'};

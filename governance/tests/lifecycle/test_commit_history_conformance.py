@@ -1,10 +1,8 @@
 """Repository-declared exclusive history boundaries; synthetic fixtures never use framework history."""
 import json
-import os
 from pathlib import Path
 import re
 import subprocess
-import stat
 from contextlib import redirect_stdout
 from io import StringIO
 import tempfile
@@ -12,131 +10,10 @@ import unittest
 from unittest.mock import patch
 
 from governance.tools.continuity import artifact_classification as ac
+from governance.tools.lifecycle import commit_history as h
 from governance.tools.lifecycle import commit_metadata as m
+from governance.tools.lifecycle.commit_history import HistoryUnavailable, history_range, history_settings
 import repo_paths as rp
-
-
-class HistoryUnavailable(Exception):
-    """Expected absence of complete history, never a configuration or command failure."""
-
-
-def history_settings(root):
-    """Validate a present declaration before inspecting history; only absence returns None."""
-    path = Path(root) / ac.COMMIT_HISTORY
-    for part in (path, *list(path.parents)[:2]):
-        if part.is_symlink() or part.is_junction():
-            raise ValueError(ac.COMMIT_HISTORY + ': indirect configuration path')
-    try:
-        mode = path.lstat().st_mode
-    except FileNotFoundError:
-        return None
-    except OSError as error:
-        raise ValueError(ac.COMMIT_HISTORY + ': unreadable configuration: ' + str(error)) from error
-    if not stat.S_ISREG(mode):
-        raise ValueError(ac.COMMIT_HISTORY + ': nonregular configuration file')
-    try:
-        data = json.loads(path.read_text(encoding='utf-8'))
-    except (OSError, ValueError, UnicodeError) as error:
-        raise ValueError(ac.COMMIT_HISTORY + ': unreadable or invalid JSON: ' + str(error)) from error
-    required = {'version', 'convention_after'}
-    allowed = required | {'trailer_allowlist_after', 'exceptions'}
-    if (not isinstance(data, dict) or not required <= data.keys() <= allowed
-            or type(data['version']) is not int or data['version'] != 1):
-        raise ValueError(ac.COMMIT_HISTORY + ': expected version 1, convention_after and optional'
-                         ' trailer_allowlist_after and exceptions')
-    for key in ('convention_after', 'trailer_allowlist_after'):
-        if key in data and (not isinstance(data[key], str) or not re.fullmatch(r'[0-9a-f]{40}', data[key])):
-            raise ValueError(ac.COMMIT_HISTORY + ': ' + key + ' must be a full lowercase 40-hex commit ID')
-    return (data['convention_after'], data.get('trailer_allowlist_after', data['convention_after']),
-            history_exceptions(data.get('exceptions', [])))
-
-
-def history_exceptions(value):
-    """The declared exceptions as {commit: (waived rules, reason)}; any fault refuses the whole file."""
-    if not isinstance(value, list):
-        raise ValueError(ac.COMMIT_HISTORY + ': exceptions must be a list')
-    exceptions = {}
-    for index, entry in enumerate(value):
-        where = ac.COMMIT_HISTORY + ': exception ' + str(index + 1)
-        if not isinstance(entry, dict) or set(entry) != {'commit', 'rules', 'reason'}:
-            raise ValueError(where + ': expected exactly commit, rules and reason')
-        commit, rules, reason = entry['commit'], entry['rules'], entry['reason']
-        if not isinstance(commit, str) or not re.fullmatch(r'[0-9a-f]{40}', commit):
-            raise ValueError(where + ': commit must be a full lowercase 40-hex commit ID')
-        if commit in exceptions:
-            raise ValueError(where + ': duplicate exception for ' + commit)
-        if (not isinstance(rules, list) or not rules
-                or not all(isinstance(rule, str) and rule in m.WAIVABLE_RULES for rule in rules)
-                or len(rules) != len(set(rules))):
-            raise ValueError(where + ': rules must be a nonempty list of distinct rules from '
-                             + ', '.join(m.WAIVABLE_RULES))
-        if not isinstance(reason, str) or not reason.strip():
-            raise ValueError(where + ': reason must be nonempty text')
-        exceptions[commit] = (frozenset(rules), reason)
-    return exceptions
-
-
-def git(root, *args, accepted=(0,)):
-    """Preserve exit codes; callers name only expected Git predicate outcomes."""
-    env = {k: v for k, v in os.environ.items() if not k.upper().startswith('GIT_')}
-    env['LC_ALL'] = 'C'
-    try:
-        result = subprocess.run(['git', '-C', str(root), *args], capture_output=True, env=env)
-    except OSError as error:
-        raise ValueError('Git executable unavailable: ' + str(error)) from error
-    if result.returncode not in accepted:
-        raise ValueError('git ' + ' '.join(args) + ' failed (' + str(result.returncode) + '): '
-                         + result.stderr.decode('utf-8', 'replace').strip())
-    return result
-
-
-def history_range(root):
-    """Capture HEAD once, validate both epochs, then return H, checked IDs and old-trailer IDs."""
-    settings = history_settings(root)
-    inside = git(root, 'rev-parse', '--is-inside-work-tree', accepted=(0, 128))
-    if inside.returncode:
-        if b'not a git repository' in inside.stderr:
-            raise HistoryUnavailable('not a Git checkout')
-        raise ValueError('Git repository discovery failed: ' + inside.stderr.decode('utf-8', 'replace').strip())
-    if inside.stdout.strip() == b'false':
-        raise HistoryUnavailable('not a Git worktree')
-    if inside.stdout.strip() != b'true':
-        raise ValueError('Unexpected Git worktree status')
-    shallow = git(root, 'rev-parse', '--is-shallow-repository').stdout.strip()
-    if shallow == b'true':
-        raise HistoryUnavailable('shallow clone: complete ancestry unavailable; obtain full history')
-    if shallow != b'false':
-        raise ValueError('Unexpected Git shallow status')
-    head_result = git(root, 'rev-parse', '--verify', '-q', 'HEAD', accepted=(0, 1))
-    if head_result.returncode:
-        branch = git(root, 'symbolic-ref', '-q', 'HEAD').stdout.decode('utf-8').strip()
-        if git(root, 'show-ref', '--verify', '--quiet', branch, accepted=(0, 1)).returncode == 1:
-            raise HistoryUnavailable('unborn repository: no first commit')
-        raise ValueError('HEAD cannot be resolved')
-    head = head_result.stdout.decode('ascii').strip()
-    if settings is None:
-        raise ValueError(ac.COMMIT_HISTORY + ': missing; initialize reviewed repository boundaries after the first commit')
-    boundary, trailer, exceptions = settings
-    for label, commit in (('convention_after', boundary), ('trailer_allowlist_after', trailer)):
-        kind = git(root, 'cat-file', '-t', commit).stdout.strip()
-        if kind != b'commit':
-            raise ValueError(label + ': boundary object is not a commit')
-        if git(root, 'merge-base', '--is-ancestor', commit, head, accepted=(0, 1)).returncode:
-            raise ValueError(label + ': boundary is not an ancestor of captured HEAD')
-    if git(root, 'merge-base', '--is-ancestor', boundary, trailer, accepted=(0, 1)).returncode:
-        raise ValueError('convention_after must be an ancestor of or equal to trailer_allowlist_after')
-    ids = git(root, 'rev-list', '--reverse', boundary + '..' + head).stdout.decode('ascii').split()
-    old = set(git(root, 'rev-list', boundary + '..' + trailer).stdout.decode('ascii').split())
-    checked = set(ids)
-    for commit in exceptions:
-        where = 'exception for ' + commit
-        if git(root, 'cat-file', '-t', commit, accepted=(0, 128)).stdout.strip() != b'commit':
-            raise ValueError(where + ': object is not a commit')
-        if git(root, 'merge-base', '--is-ancestor', commit, head, accepted=(0, 1)).returncode:
-            raise ValueError(where + ': commit is not an ancestor of captured HEAD')
-        if commit not in checked:
-            raise ValueError(where + ': convention_after already exempts it')
-    return head, ids, old, exceptions
 
 
 def commit_problem(message, profiles, other_trailers, waived=frozenset()):
@@ -154,7 +31,7 @@ def check_history(root, profiles):
     head, ids, old, exceptions = history_range(root)
     failures, excepted = [], []
     for commit in ids:
-        message = git(root, 'show', '-s', '--format=%B', commit).stdout.decode('utf-8')
+        message = h.git(root, 'show', '-s', '--format=%B', commit).stdout.decode('utf-8')
         problem = commit_problem(message, profiles, commit in old)
         if commit not in exceptions:
             if problem:
@@ -178,6 +55,17 @@ def check_history(root, profiles):
     if failures:
         raise ValueError('%d commit(s) break the convention:\n' % len(failures) + '\n'.join(failures))
     return head, len(ids), excepted
+
+
+def check_workers(root, profiles):
+    """Check the declared workers against HEAD; return HEAD and (commit, trailer, worker) per attribution, in file
+    order. A present file is checked before history availability, as the history declaration is."""
+    attributions = h.workers_settings(root)
+    head, _ids, _old, exceptions = history_range(root)
+    if attributions is None:
+        return head, []
+    checked = h.declared_workers(root, attributions, head, profiles, exceptions)
+    return head, [(commit, trailer, worker) for commit, (worker, _s, _r, trailer) in checked.items()]
 
 
 def status_problems(message):
@@ -213,6 +101,17 @@ class CommitHistoryConformanceTest(unittest.TestCase):
         for commit, rules, reason in excepted:
             print('  excepted %s (%s): %s' % (commit[:12], rules, reason))
 
+    def test_every_declared_worker_attribution_holds(self):
+        profiles = json.loads((rp.ROOT / rp.PROFILES).read_text(encoding='utf-8'))
+        try:
+            head, attributed = check_workers(rp.ROOT, profiles)
+        except HistoryUnavailable as reason:
+            self.skipTest('no usable Git history to check: ' + str(reason))
+        print('Commit workers: %d declared attribution(s) checked against HEAD %s' % (len(attributed), head[:12]))
+        for commit, trailer, worker in attributed:
+            print('  attributed %s: %s (the trailer says %s)' % (commit[:12], worker,
+                                                                 'nothing' if trailer is None else trailer))
+
 
 class HistoryFixture(unittest.TestCase):
     """All histories and declarations are generic, disposable and independent of this checkout's IDs."""
@@ -230,7 +129,7 @@ class HistoryFixture(unittest.TestCase):
         self.settings(self.root_commit)
 
     def run_git(self, *args):
-        return git(self.root, *args).stdout.decode('utf-8').strip()
+        return h.git(self.root, *args).stdout.decode('utf-8').strip()
 
     def commit(self, message):
         return self.run_git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
@@ -362,7 +261,7 @@ class HistoryFixtureTest(HistoryFixture):
             history_range(archive)
 
     def test_unborn_repository_skips_but_bad_configuration_fails(self):
-        root = Path(self.temp.name) / 'unborn'; root.mkdir(); git(root, 'init', '-b', 'main')
+        root = Path(self.temp.name) / 'unborn'; root.mkdir(); h.git(root, 'init', '-b', 'main')
         with self.assertRaisesRegex(HistoryUnavailable, 'unborn'):
             history_range(root)
         path = root / ac.COMMIT_HISTORY; path.parent.mkdir(parents=True); path.write_text('null')
@@ -372,7 +271,7 @@ class HistoryFixtureTest(HistoryFixture):
     def test_shallow_clone_skips_even_if_boundary_is_present_and_bad_config_fails(self):
         self.commit(self.VALID)
         target = Path(self.temp.name) / 'shallow'
-        git(self.root, 'clone', '--depth', '1', self.root.as_uri(), str(target))
+        h.git(self.root, 'clone', '--depth', '1', self.root.as_uri(), str(target))
         path = target / ac.COMMIT_HISTORY; path.parent.mkdir(parents=True)
         for value in (None, {'version': 1, 'convention_after': self.run_git('rev-parse', 'HEAD')},
                       {'version': 1, 'convention_after': '0' * 40}):
@@ -396,30 +295,30 @@ class HistoryFixtureTest(HistoryFixture):
             history_settings(self.root)
 
     def test_git_failures_never_become_skips_or_trailer_exemptions(self):
-        original = git
+        original = h.git
         for verb in ('rev-parse', 'cat-file', 'merge-base', 'rev-list', 'show'):
             self.commit(self.VALID)
             def fail(root, *args, **kwargs):
                 if args[0] == verb: raise ValueError('injected ' + verb)
                 return original(root, *args, **kwargs)
-            with self.subTest(verb=verb), patch(__name__ + '.git', side_effect=fail), self.assertRaisesRegex(ValueError, 'injected'):
+            with self.subTest(verb=verb), patch(h.__name__ + '.git', side_effect=fail), self.assertRaisesRegex(ValueError, 'injected'):
                 self.check()
         with patch('subprocess.run', side_effect=FileNotFoundError('fixture')), self.assertRaisesRegex(ValueError, 'Git executable unavailable'):
             self.check()
 
     def test_failed_second_range_does_not_silently_remove_exemptions(self):
         trailer = self.commit(self.EXTRA); self.settings(self.root_commit, trailer)
-        original = git
+        original = h.git
         def fail(root, *args, **kwargs):
             if args == ('rev-list', self.root_commit + '..' + trailer):
                 raise ValueError('second range failed')
             return original(root, *args, **kwargs)
-        with patch(__name__ + '.git', side_effect=fail), self.assertRaisesRegex(ValueError, 'second range failed'):
+        with patch(h.__name__ + '.git', side_effect=fail), self.assertRaisesRegex(ValueError, 'second range failed'):
             self.check()
 
     def test_head_is_captured_once_and_no_range_reads_head_again(self):
         self.commit(self.VALID)
-        with patch(__name__ + '.git', wraps=git) as calls:
+        with patch(h.__name__ + '.git', wraps=h.git) as calls:
             head, count, _ = self.check()
         args = [call.args[1:] for call in calls.call_args_list]
         self.assertEqual(sum('HEAD' in a for a in args), 1)
@@ -438,7 +337,7 @@ class HistoryFixtureTest(HistoryFixture):
 
     def test_moving_head_does_not_change_the_captured_range(self):
         captured = self.commit(self.VALID)
-        original = git
+        original = h.git
         moved = False
         def move(root, *args, **kwargs):
             nonlocal moved
@@ -447,7 +346,7 @@ class HistoryFixtureTest(HistoryFixture):
                 original(root, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
                          'commit', '--allow-empty', '--no-gpg-sign', '-m', 'New invalid commit outside captured range')
             return original(root, *args, **kwargs)
-        with patch(__name__ + '.git', side_effect=move):
+        with patch(h.__name__ + '.git', side_effect=move):
             self.assertEqual(self.check()[:2], (captured, 1))
         self.assertNotEqual(self.run_git('rev-parse', 'HEAD'), captured)
 
@@ -456,24 +355,24 @@ class HistoryFixtureTest(HistoryFixture):
             failure = subprocess.CompletedProcess(['git'], code, b'', b'Unexpected failure')
             with patch('subprocess.run', return_value=failure), self.assertRaises(ValueError):
                 self.check()
-        original = git
+        original = h.git
         def broken_head(root, *args, **kwargs):
             if args == ('rev-parse', '--verify', '-q', 'HEAD'):
                 return subprocess.CompletedProcess(['git'], 1, b'', b'')
             return original(root, *args, **kwargs)
-        with patch(__name__ + '.git', side_effect=broken_head), self.assertRaisesRegex(ValueError, 'HEAD cannot be resolved'):
+        with patch(h.__name__ + '.git', side_effect=broken_head), self.assertRaisesRegex(ValueError, 'HEAD cannot be resolved'):
             self.check()
 
     def test_fresh_export_and_template_copies_require_explicit_replacement(self):
         for route in ('export', 'template'):
             with self.subTest(route=route):
-                copy = Path(self.temp.name) / route; copy.mkdir(); git(copy, 'init', '-b', 'main')
+                copy = Path(self.temp.name) / route; copy.mkdir(); h.git(copy, 'init', '-b', 'main')
                 path = copy / ac.COMMIT_HISTORY; path.parent.mkdir(parents=True)
-                path.write_bytes(self.path.read_bytes()); git(copy, 'add', '--', ac.COMMIT_HISTORY)
-                git(copy, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+                path.write_bytes(self.path.read_bytes()); h.git(copy, 'add', '--', ac.COMMIT_HISTORY)
+                h.git(copy, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
                     'commit', '--no-gpg-sign', '-m', 'Fresh ' + route)
                 with self.assertRaises(ValueError): check_history(copy, self.profiles)
-                first = git(copy, 'rev-parse', 'HEAD').stdout.decode().strip()
+                first = h.git(copy, 'rev-parse', 'HEAD').stdout.decode().strip()
                 path.write_text(json.dumps({'version': 1, 'convention_after': first}))
                 self.assertEqual(check_history(copy, self.profiles)[1], 0)
 
@@ -623,6 +522,189 @@ class HistoryExceptionTest(HistoryFixture):
     def test_the_parser_refuses_an_unknown_waived_rule(self):
         with self.assertRaisesRegex(ValueError, 'Unknown waived rule'):
             m.parse_metadata(self.VALID, self.profiles, waived={'status'})
+
+
+class WorkerAttributionTest(HistoryFixture):
+    """Declared workers fill an absent Worker or add the model to the trailer's product, and nothing else."""
+    PRODUCT = 'Fixture change\n\nClass: tooling\nWorker: OpenAI Codex\n'
+    FULL = 'Fixture change\n\nClass: tooling\nWorker: OpenAI Codex [GPT Fixture]\n'
+    WORKER = 'OpenAI Codex [GPT Fixture Medium]'
+    TIME = '2026-11-28T02:06Z'
+
+    def setUp(self):
+        super().setUp()
+        self.workers = self.root / ac.COMMIT_WORKERS
+
+    def declare(self, *entries):
+        self.workers.write_text(json.dumps({'version': 1, 'attributions': list(entries)}), encoding='utf-8')
+
+    def entry(self, commit, worker=None, **fields):
+        return {'commit': commit, 'worker': worker or self.WORKER, 'source': 'the lead developer, from the session',
+                'recorded': self.TIME, **fields}
+
+    def workers_check(self):
+        return check_workers(self.root, self.profiles)
+
+    def test_an_absent_file_declares_none(self):
+        self.commit(self.PRODUCT)
+        self.assertEqual(self.workers_check()[1], [])
+
+    def test_an_empty_list_declares_none(self):
+        self.commit(self.PRODUCT)
+        self.declare()
+        self.assertEqual(self.workers_check()[1], [])
+
+    def test_a_model_added_to_the_product_and_an_absent_worker_filled_pass_and_are_reported(self):
+        product = self.commit(self.PRODUCT)
+        self.declare(self.entry(product), self.entry(self.root_commit, 'Human'))
+        head, attributed = self.workers_check()
+        self.assertEqual(attributed, [(product, 'OpenAI Codex', self.WORKER), (self.root_commit, None, 'Human')])
+        profiles = self.root / rp.PROFILES; profiles.parent.mkdir(parents=True)
+        profiles.write_text(json.dumps(self.profiles), encoding='utf-8')
+        output = StringIO()
+        with patch.object(rp, 'ROOT', self.root), redirect_stdout(output):
+            CommitHistoryConformanceTest().test_every_declared_worker_attribution_holds()
+        self.assertIn('2 declared attribution(s) checked against HEAD ' + head[:12], output.getvalue())
+        self.assertIn('attributed %s: %s (the trailer says OpenAI Codex)' % (product[:12], self.WORKER),
+                      output.getvalue())
+        self.assertIn('attributed %s: Human (the trailer says nothing)' % self.root_commit[:12], output.getvalue())
+
+    def test_an_attribution_that_contradicts_or_repeats_the_trailer_fails(self):
+        product, full = self.commit(self.PRODUCT), self.commit(self.FULL)
+        cases = ((product, 'Anthropic Claude Code [Claude Fixture]',
+                  'contradicts the trailer OpenAI Codex: an attribution may only add [model/configuration] to its product'),
+                 (product, 'OpenAI Codex CLI', 'contradicts the trailer OpenAI Codex: an attribution may only add'),
+                 (product, 'OpenAI Codex', 'stale: the trailer already says OpenAI Codex'),
+                 (full, 'OpenAI Codex [GPT Fixture]', 'stale: the trailer already says OpenAI Codex [GPT Fixture]'),
+                 (full, self.WORKER, 'contradicts the trailer OpenAI Codex [GPT Fixture], which already names'))
+        for commit, worker, message in cases:
+            with self.subTest(worker=worker):
+                self.declare(self.entry(commit, worker))
+                with self.assertRaisesRegex(ValueError, re.escape('attribution for ' + commit + ': ' + message)):
+                    self.workers_check()
+
+    def test_unknown_nonancestor_and_tree_ids_are_refused(self):
+        self.commit(self.PRODUCT)
+        tree = self.run_git('rev-parse', 'HEAD^{tree}')
+        side = self.run_git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+                            'commit-tree', tree, '-m', 'Side')
+        for commit, message in (('f' * 40, 'object is not a commit'), (tree, 'object is not a commit'),
+                                (side, 'commit is not an ancestor of captured HEAD')):
+            with self.subTest(message=message, commit=commit):
+                self.declare(self.entry(commit))
+                with self.assertRaisesRegex(ValueError, 'attribution for ' + commit + ': ' + message):
+                    self.workers_check()
+
+    def test_a_commit_whose_trailers_cannot_be_read_is_refused(self):
+        broken = self.commit('Old change\n\nClass: tooling\nWorker: A\nWorker: B\n')
+        self.settings(broken)  # the boundary exempts it from the history test, not from being read
+        self.declare(self.entry(broken, 'A [Fixture]'))
+        with self.assertRaisesRegex(ValueError, re.escape('attribution for ' + broken + ": the commit's trailers"
+                                                          ' cannot be read: More than one Worker trailer')):
+            self.workers_check()
+
+    def test_the_trailer_is_read_with_the_commits_declared_exception(self):
+        excepted = self.commit('Hand-made upgrade\n\nClass: tooling\nSubclass: continuity\nWorker: OpenAI Codex\n')
+        self.declare(self.entry(excepted))
+        with self.assertRaisesRegex(ValueError, 'trailers cannot be read: Subclass invalid under selected Class'):
+            self.workers_check()
+        self.path.write_text(json.dumps({'version': 1, 'convention_after': self.root_commit, 'exceptions': [
+            {'commit': excepted, 'rules': ['subclass'], 'reason': 'kept as pushed'}]}), encoding='utf-8')
+        self.assertEqual(self.workers_check()[1], [(excepted, 'OpenAI Codex', self.WORKER)])
+
+    def test_malformed_files_and_entries_are_refused(self):
+        commit = self.commit(self.PRODUCT)
+        name = ac.COMMIT_WORKERS
+        for text, message in (('{', name + ': unreadable or invalid JSON'),
+                              (json.dumps({'version': 2, 'attributions': []}), name + ': expected exactly version 1'),
+                              (json.dumps({'version': True, 'attributions': []}), name + ': expected exactly version 1'),
+                              (json.dumps({'version': 1}), name + ': expected exactly version 1'),
+                              (json.dumps({'version': 1, 'attributions': [], 'extra': 1}),
+                               name + ': expected exactly version 1'),
+                              (json.dumps({'version': 1, 'attributions': {}}), name + ': attributions must be a list')):
+            with self.subTest(text=text):
+                self.workers.write_text(text, encoding='utf-8')
+                with self.assertRaisesRegex(ValueError, re.escape(message)):
+                    self.workers_check()
+        entry = self.entry(commit)
+        where = name + ': attribution 1: '
+        for bad, message in (({k: v for k, v in entry.items() if k != 'source'}, 'expected exactly commit, worker'),
+                             ({**entry, 'extra': 1}, 'expected exactly commit, worker'),
+                             ({**entry, 'commit': commit[:12]}, 'commit must be a full lowercase 40-hex'),
+                             ({**entry, 'commit': commit.upper()}, 'commit must be a full lowercase 40-hex'),
+                             ({**entry, 'worker': 'OpenAI Codex []'}, "worker must be in the Worker trailer's form"),
+                             ({**entry, 'worker': 'OpenAI Codex [ GPT]'}, "worker must be in the Worker trailer's form"),
+                             ({**entry, 'worker': ' OpenAI'}, "worker must be in the Worker trailer's form"),
+                             ({**entry, 'worker': None}, "worker must be in the Worker trailer's form"),
+                             ({**entry, 'source': '  '}, 'source must be nonempty text'),
+                             ({**entry, 'source': 1}, 'source must be nonempty text')):
+            with self.subTest(bad=bad):
+                self.declare(bad)
+                with self.assertRaisesRegex(ValueError, re.escape(where + message)):
+                    self.workers_check()
+        self.declare(entry, entry)
+        with self.assertRaisesRegex(ValueError, re.escape(name + ': attribution 2: duplicate attribution for ' + commit)):
+            self.workers_check()
+
+    def test_a_repeated_member_and_text_that_cannot_be_written_as_utf8_are_refused(self):
+        commit = self.commit(self.PRODUCT)
+        entry = json.dumps(self.entry(commit))
+        repeated = entry[:-1] + ', "worker": "OpenAI Codex [GPT Fixture Medium]"}'
+        self.workers.write_text('{"version": 1, "attributions": [' + repeated + ']}', encoding='utf-8')
+        with self.assertRaisesRegex(ValueError, re.escape(ac.COMMIT_WORKERS + ': unreadable or invalid JSON: repeated'
+                                                          ' member worker')):
+            self.workers_check()
+        self.workers.write_text('{"version": 1, "version": 1, "attributions": []}', encoding='utf-8')
+        with self.assertRaisesRegex(ValueError, 'repeated member version'):
+            self.workers_check()
+        where = ac.COMMIT_WORKERS + ': attribution 1: '
+        for field, message in (('source', 'source must be nonempty text'),
+                               ('worker', "worker must be in the Worker trailer's form")):
+            with self.subTest(field=field):
+                self.workers.write_text(json.dumps({'version': 1, 'attributions': [
+                    {**self.entry(self.root_commit, 'Human'), field: 'Human \ud800'}]}), encoding='utf-8')
+                with self.assertRaisesRegex(ValueError, re.escape(where + message)):
+                    self.workers_check()
+
+    def test_a_worker_with_surrounding_whitespace_is_refused_as_the_trailer_block_refuses_it(self):
+        self.commit(self.PRODUCT)
+        for worker in ('Human ', ' Human', 'Human [Fixture] '):
+            with self.subTest(worker=worker):
+                self.declare(self.entry(self.root_commit, worker))
+                with self.assertRaisesRegex(ValueError, "worker must be in the Worker trailer's form"):
+                    self.workers_check()
+
+    def test_the_commit_is_read_without_replace_objects(self):
+        product = self.commit(self.PRODUCT)
+        identity = ('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid')
+        tree = self.run_git('rev-parse', 'HEAD^{tree}')
+        other = self.run_git(*identity, 'commit-tree', tree, '-p', self.root_commit, '-m',
+                             'Fixture change\n\nClass: tooling\nWorker: Anthropic Claude Code\n')
+        self.run_git('replace', product, other)
+        self.assertIn('Anthropic Claude Code', self.run_git('show', '-s', '--format=%B', product))
+        self.declare(self.entry(product))
+        self.assertEqual(self.workers_check()[1], [(product, 'OpenAI Codex', self.WORKER)])
+
+    def test_recorded_takes_only_the_utc_minute_with_z(self):
+        commit = self.commit(self.PRODUCT)
+        for value in ('2026-11-28', '2026-11-27T21:06-05:00', '2026-11-28T02:06:00Z', '2026-11-28T02:06',
+                      '2026-11-28 02:06Z', '2026-02-30T00:00Z', '2026-11-28T24:00Z', '2026-1-28T02:06Z', 20261128):
+            with self.subTest(value=value):
+                self.declare(self.entry(commit, recorded=value))
+                with self.assertRaisesRegex(ValueError, re.escape(ac.COMMIT_WORKERS + ': attribution 1: recorded must'
+                                                                  ' be a UTC time in the form YYYY-MM-DDTHH:MMZ')):
+                    self.workers_check()
+        self.declare(self.entry(commit, recorded='2026-02-28T23:59Z'))
+        self.assertEqual(len(self.workers_check()[1]), 1)
+
+    def test_a_faulty_file_fails_before_history_availability(self):
+        archive = Path(self.temp.name) / 'archive'; archive.mkdir()
+        path = archive / ac.COMMIT_WORKERS; path.parent.mkdir(parents=True); path.write_text('{')
+        with self.assertRaisesRegex(ValueError, 'invalid JSON'):
+            check_workers(archive, self.profiles)
+        path.unlink()
+        with self.assertRaisesRegex(HistoryUnavailable, 'not a Git checkout'):
+            check_workers(archive, self.profiles)
 
 
 class StatusPlacementTest(unittest.TestCase):

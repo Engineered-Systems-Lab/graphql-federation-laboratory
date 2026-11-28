@@ -47,10 +47,12 @@ FRAMEWORK_DECISIONS = 'governance/DECISIONS.md'
 # read as LF>}}. The continuity check compares the frozen files with it, never with a commit. Freezing a file adds its entry
 # from its current content (`validate_continuity.py --freeze`); only `--refreeze <path>` changes or removes one.
 FROZEN_MANIFEST = PROJECT_CONFIG + '/frozen-manifest.json'
-# Tool files that other tools name: the continuity checker and the classification parser the guard verifies, and
+# Tool files that other tools name: the continuity checker, and the classification parser and process helper the guard
+# verifies beside it, and
 # the files of the checkpoint driver, whose bytes every approval binds.
 CONTINUITY_CHECKER = TOOLS + '/continuity/validate_continuity.py'
 CLASSIFICATION_PARSER = TOOLS + '/continuity/artifact_classification.py'
+PROCESS_HELPER = TOOLS + '/support/processes.py'
 CHECKPOINT_DRIVER = tuple(TOOLS + '/' + name + '.py' for name in (
     'checkpoint', 'lifecycle/checkpoint_state', 'lifecycle/checkpoint_selection', 'lifecycle/checkpoint_evidence',
     'lifecycle/checkpoint_lifecycle'))
@@ -97,6 +99,9 @@ CITATIONS = PROJECT_CONFIG + '/citations.json'
 CITATIONS_DEFAULTS = {'external_repositories': []}
 # Required by the history conformance test in a repository with complete history; no framework IDs are defaults.
 COMMIT_HISTORY = PROJECT_CONFIG + '/commit-history.json'
+# The project's declared workers of historical commits whose Worker trailer lacks the model (G059 worker attributions
+# extension). One optional file with no framework copy; an absent one declares none, and a present one must be good.
+COMMIT_WORKERS = PROJECT_CONFIG + '/commit-workers.json'
 # The project's expectations of which checks its paths select (G056). One optional file in the project's configuration folder,
 # with no framework copy: {"version": 1, "expectations": [{"paths": <git pathspec>, "selects": [<checks>], "never": [<checks>]}]}.
 # The conformance test of the framework reads it against every tracked file a pathspec matches. Unlike the settings above, a

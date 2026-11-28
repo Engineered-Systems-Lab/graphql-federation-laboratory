@@ -22,6 +22,7 @@ import data_launcher
 import declared_inputs
 import repo_paths as rp
 from governance.tools.coordination import local_jobs
+from governance.tools.support import processes
 
 REPO = rp.ROOT
 
@@ -120,7 +121,7 @@ def execution_payload():
                'claims': [], 'overlaps': [], 'stale_claims': 0,
                'database_state': 'unknown', 'declared_without_evidence': 0, 'poll_seconds': poll_seconds(light_poll_seconds)}
     try:
-        result = subprocess.run(EXECUTION, cwd=REPO, capture_output=True, text=True, encoding='utf-8', timeout=60)
+        result = processes.run(EXECUTION, cwd=REPO, capture_output=True, text=True, encoding='utf-8', timeout=60)
         data = json.loads(result.stdout)
         if data['level'] not in LEVELS:
             raise ValueError('unknown level')
@@ -144,7 +145,7 @@ def now():
 
 
 def helper(*args):
-    return subprocess.run([*HELPER, *args], cwd=REPO, capture_output=True, text=True, encoding='utf-8', timeout=60)
+    return processes.run([*HELPER, *args], cwd=REPO, capture_output=True, text=True, encoding='utf-8', timeout=60)
 
 
 def failure(result):
@@ -228,7 +229,7 @@ class Preview(SimpleHTTPRequestHandler):
     @staticmethod
     def head():
         try:
-            return subprocess.run(['git', '-C', str(REPO), 'rev-parse', 'HEAD'], capture_output=True, text=True,
+            return processes.run(['git', '-C', str(REPO), 'rev-parse', 'HEAD'], capture_output=True, text=True,
                                   timeout=30).stdout.strip()
         except (OSError, subprocess.SubprocessError):
             return ''
@@ -328,19 +329,23 @@ class Preview(SimpleHTTPRequestHandler):
             return
         started = time.monotonic()
         try:
-            result = subprocess.run(self.refresh_command, cwd=REPO, capture_output=True, text=True,
+            result = processes.run(self.refresh_command, cwd=REPO, capture_output=True, text=True,
                                     encoding='utf-8', timeout=600)
             lines = [line for line in (result.stdout + result.stderr).splitlines()
                      if line.strip() and not line.startswith('scrubbed')]
-            message = (lines[-1] if lines else 'No output')[:300].removeprefix('FAIL: ')
+            # The launcher's failure line names its cause and the copy kept, so it is kept whole up to a bound.
+            message = (lines[-1] if lines else 'No output').removeprefix('FAIL: ')[:1000]
             state = 'ok' if result.returncode == 0 else 'error'
         except (OSError, subprocess.SubprocessError) as error:
-            state, message = 'error', str(error)[:300]
+            state, message = 'error', str(error)[:1000]
         finally:
             self.refresh_lock.release()
-        self.send_json(200 if state == 'ok' else 500,
-                       {'state': state, 'message': message, 'finished_at': now(),
-                        'seconds': round(time.monotonic() - started, 1)})
+        reply = {'state': state, 'message': message, 'finished_at': now(), 'seconds': round(time.monotonic() - started, 1)}
+        if state == 'error':
+            # A failed refresh publishes nothing: the page keeps showing this copy, or none.
+            snapshot = self.local_snapshot()
+            reply['copy'] = snapshot and {'revision': snapshot['revision'], 'generated_at': snapshot['generated_at']}
+        self.send_json(200 if state == 'ok' else 500, reply)
 
     def end_headers(self):
         self.send_header('Cache-Control', 'no-store')

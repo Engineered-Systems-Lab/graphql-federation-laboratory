@@ -486,15 +486,15 @@ class RunTest(ReviewFixture):
         self.assertEqual(caught.exception.answer, self.answer())
         rs.publish = saved
 
-        real = subprocess.run
+        real = rs.processes.run
 
         def slow(argv, **kwargs):  # the CLI printed its result, then the run timed out; Git runs as usual
             if argv[0] != '/x/claude':
                 return real(argv, **kwargs)
             raise subprocess.TimeoutExpired(argv, 1, output=claude_stream(self.answer(), where=self.root))
-        self.addCleanup(setattr, subprocess, 'run', real)
-        subprocess.run = slow
-        rs.execute = self.saved[0]  # the real execute, over the fake subprocess.run
+        self.addCleanup(setattr, rs.processes, 'run', real)
+        rs.processes.run = slow
+        rs.execute = self.saved[0]  # the real execute, over the fake processes.run
         with self.assertRaises(rs.ReviewRefused) as caught:
             rs.run(self.root, NAME, 'claude', self.preview, lookup=self.lookup)
         self.assertIn('timed out', str(caught.exception))
@@ -732,7 +732,7 @@ class RunTest(ReviewFixture):
 class DocumentTest(unittest.TestCase):
     def test_the_review_step_document_names_the_offer_the_paths_and_the_command_lines(self):
         text = ' '.join((rp.ROOT / 'governance/REVIEW-STEP.md').read_text(encoding='utf-8').split())
-        for needle in ('`Review first`', 'a message of its own', '--with-diff', 'never cuts the diff', '--reviewer codex',
+        for needle in ('`Review with Codex`', '`Review with Claude`', '--with-diff', 'never cuts the diff', '--reviewer codex',
                        '--reviewer claude', 'codex exec -s read-only', 'claude -p --permission-mode plan',
                        'COMITAS_CODEX', 'REVIEW NOT SAVED', 'A review never approves', '## When a review stops',
                        '--extra-round', 'postponed by default', 'CHANGED SINCE THE LAST ROUND', rs.SAVED_BY.strip(),
