@@ -17,7 +17,7 @@ All four server processes of the run and the harness's client agree on revision 
 
 ## The environments
 
-These are the existing environments on the machine, used unchanged. Their folders are dated 2026-10-28 (`study-mcp`) and 2026-11-02 (`study-harness`), before the run, and they hold exactly the run manifest's SDK versions, but **they were not proven to be the environments the run used**: the run's records do not name them.
+These are the existing environments on the machine, used unchanged, and unchanged since before the run: their packages were installed on 2026-10-28 (`study-mcp`) and 2026-11-03 (`study-harness`) UTC, no file or folder in them is newer than the run ([the file-date check](#the-commands)), and they hold exactly the run manifest's SDK versions. The lead developer stated on 2026-11-30 that no environment or system was changed between the run and this check. The run's records do not name the interpreters: the run manifest redacts their paths as `<path>/python.exe`.
 
 | Role | Interpreter | Python | `pip freeze` lines |
 | --- | --- | --- | --- |
@@ -36,6 +36,95 @@ C:/esl/_venvs/study-mcp/Scripts/python.exe --version
 C:/esl/_venvs/study-mcp/Scripts/python.exe -m pip freeze
 C:/esl/_venvs/study-harness/Scripts/python.exe --version
 C:/esl/_venvs/study-harness/Scripts/python.exe -m pip freeze
+```
+
+The file-date check, read only, made later on 2026-11-30 by the Job `study3_mcp_protocol_envs`, from `C:/esl/_venvs` in Git Bash. In this check the time compared with is the scored run's: the run manifest's `createdAt`, 2026-11-24T18:00:23Z, which the commands' output calls "the run" or "the scored run". The first command lists the files newer than the scored run other than `.pyc` caches, counts both kinds and lists the newest `*.dist-info` folders; the second counts the `*.dist-info` folders per day; the third lists and counts the folders newer than the scored run and gives the dates of each environment's own folder, of its `Lib/site-packages` and of its newest folders, because a package removed after the scored run would leave no file behind but a newer folder. The commands, written here on several lines:
+
+```sh
+date -u '+%Y-%m-%dT%H:%M:%SZ'
+for e in study-mcp study-harness; do
+  echo "== $e"
+  echo "newer than the run, not .pyc:"
+  TZ=UTC find "$e" -type f -newermt '2026-11-24 18:00:23 UTC' ! -name '*.pyc' -printf '%TY-%Tm-%Td %TH:%TM %p\n'
+  echo "count: $(find "$e" -type f -newermt '2026-11-24 18:00:23 UTC' ! -name '*.pyc' | wc -l)"
+  echo ".pyc newer than the run: $(find "$e" -type f -newermt '2026-11-24 18:00:23 UTC' -name '*.pyc' | wc -l)"
+  echo "newest *.dist-info folders:"
+  TZ=UTC find "$e" -type d -name '*.dist-info' -printf '%TY-%Tm-%Td %TH:%TM %p\n' | sort -r | head -n 3
+done
+date -u '+%Y-%m-%dT%H:%M:%SZ'
+
+date -u '+%Y-%m-%dT%H:%M:%SZ'
+for e in study-mcp study-harness; do
+  echo "== $e: *.dist-info folders per day (UTC)"
+  TZ=UTC find "$e" -type d -name '*.dist-info' -printf '%TY-%Tm-%Td\n' | sort | uniq -c
+done
+date -u '+%Y-%m-%dT%H:%M:%SZ'
+
+date -u '+%Y-%m-%dT%H:%M:%SZ'
+for e in study-mcp study-harness; do
+  echo "== $e: folders"
+  echo "folders newer than the scored run:"
+  TZ=UTC find "$e" -type d -newermt '2026-11-24 18:00:23 UTC' -printf '%TY-%Tm-%Td %TH:%TM %p\n'
+  echo "count: $(find "$e" -type d -newermt '2026-11-24 18:00:23 UTC' | wc -l)"
+  echo "site-packages and the environment's own folder:"
+  TZ=UTC find "$e" "$e/Lib/site-packages" -maxdepth 0 -printf '%TY-%Tm-%Td %TH:%TM %p\n'
+  echo "newest folders:"
+  TZ=UTC find "$e" -type d -printf '%TY-%Tm-%Td %TH:%TM %p\n' | sort -r | head -n 3
+done
+date -u '+%Y-%m-%dT%H:%M:%SZ'
+```
+
+Their output:
+
+```text
+2026-11-30T17:55:58Z
+== study-mcp
+newer than the run, not .pyc:
+count: 0
+.pyc newer than the run: 0
+newest *.dist-info folders:
+2026-10-28 20:30 study-mcp/Lib/site-packages/statsmodels-0.15.0.dist-info
+2026-10-28 20:30 study-mcp/Lib/site-packages/starlette-1.9.0.dist-info
+2026-10-28 20:30 study-mcp/Lib/site-packages/sse_starlette-3.5.0.dist-info
+== study-harness
+newer than the run, not .pyc:
+count: 0
+.pyc newer than the run: 0
+newest *.dist-info folders:
+2026-11-03 00:22 study-harness/Lib/site-packages/mcp-2.3.0.dist-info
+2026-11-03 00:22 study-harness/Lib/site-packages/anthropic-1.16.0.dist-info
+2026-11-03 00:21 study-harness/Lib/site-packages/uvicorn-0.54.0.dist-info
+2026-11-30T17:59:00Z
+
+2026-11-30T18:18:51Z
+== study-mcp: *.dist-info folders per day (UTC)
+     43 2026-10-28
+== study-harness: *.dist-info folders per day (UTC)
+     35 2026-11-03
+2026-11-30T18:18:53Z
+
+2026-11-30T18:34:01Z
+== study-mcp: folders
+folders newer than the scored run:
+count: 0
+site-packages and the environment's own folder:
+2026-10-28 20:29 study-mcp
+2026-10-28 20:30 study-mcp/Lib/site-packages
+newest folders:
+2026-10-28 20:30 study-mcp/Scripts
+2026-10-28 20:30 study-mcp/Lib/site-packages/statsmodels/tsa/vector_ar/tests/results/__pycache__
+2026-10-28 20:30 study-mcp/Lib/site-packages/statsmodels/tsa/vector_ar/tests/results
+== study-harness: folders
+folders newer than the scored run:
+count: 0
+site-packages and the environment's own folder:
+2026-11-03 00:04 study-harness
+2026-11-03 00:22 study-harness/Lib/site-packages
+newest folders:
+2026-11-03 00:22 study-harness/Scripts
+2026-11-03 00:22 study-harness/Lib/site-packages/mcp/types/__pycache__
+2026-11-03 00:22 study-harness/Lib/site-packages/mcp/types
+2026-11-30T18:34:05Z
 ```
 
 The run script, `bash run_probe.sh > probe-output.txt 2>&1`, run from Git Bash. Its scratch folder, outside the repository, is written `<scratch>` here:
