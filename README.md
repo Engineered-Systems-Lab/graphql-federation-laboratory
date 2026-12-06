@@ -109,6 +109,7 @@ The governance framework was taken in these commits of this repository:
 | Comitas 0.9.2 | `66af10e0a783707db55d8916534dd6e2bc06460d` | comitas commit `b6c48223dd5e43d2667d82dae42066a18eade7f7` |
 | Comitas 0.10.1 | `2e4e06d50bcf9a80326668ce7e3d8337cb86197b` | comitas commit `e2fcce8df20c0bc6e52aa55accc0625f6873040c` |
 | Comitas 0.10.2 | `dc6eafcdb2c32bda53aef4be4b3cf2676278b0f3` | comitas commit `b9f283455a379edb99c2494b829c1abc63b3d63b` |
+| Comitas 0.11.1 | `b98d305452add08f350c90d3a1b2fbf8fdaedd49` | comitas commit `e986b8c825d08c6929813f1fb14abf1e051e1263` |
 
 ## Contributions
 
