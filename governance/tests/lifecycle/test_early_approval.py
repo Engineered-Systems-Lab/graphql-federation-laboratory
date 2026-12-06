@@ -212,15 +212,19 @@ class EarlyApprovalTest(unittest.TestCase):
         self.assertTrue(self.preview(['runtime.txt'])['body']['eligible'])
 
     def test_a_candidate_cannot_lift_the_runtime_boundary_by_dropping_its_own_cell(self):
+        # The candidate drops runtime.txt's runtime cell from its own table and changes runtime.txt. The HEAD table
+        # still puts the path on the runtime boundary, so the path leaves the boundary in the commit that changes it,
+        # which the selection refuses: the candidate's own table cannot take it off, and nothing is prepared.
         text = (self.root / c.TABLE).read_text(encoding='utf-8')
         lifted = text.replace('| `runtime.txt` | runtime | test | runtime | - | - | - | - | - |',
                               '| `runtime.txt` | runtime | test | - | - | - | - | - | - |')
         self.assertNotEqual(text, lifted)
         (self.root / c.TABLE).write_text(lifted, encoding='utf-8', newline='\n')
         (self.root / 'runtime.txt').write_text('changed\n')
-        packet = self.tool.prepare(['runtime.txt'], self.message, 'test', self.parent, 'refs/heads/main', 'delegated')
-        self.assertTrue(packet['runtime'], 'the HEAD table still puts the path on the runtime boundary')
-        self.assertEqual(packet['profile_data']['runtime_checks'], ['regressions'])
+        self.assertTrue(self.tool.committed_table().in_boundary('runtime.txt', 'runtime'))
+        with self.assertRaisesRegex(ValueError, 'leaves the runtime boundary .*: runtime.txt; leaving the boundary'):
+            self.tool.prepare(['runtime.txt'], self.message, 'test', self.parent, 'refs/heads/main', 'delegated')
+        self.assertEqual(self.tool.inventory(), [])
 
     def test_unmarked_and_unknown_paths_fail_closed(self):
         _, profiles = self.tool.data()
@@ -647,7 +651,8 @@ class EarlyApprovalTest(unittest.TestCase):
         self.assertTrue(envelope['body']['eligible'])
         self.assertIn('Eligible: every path is within the early approval reach `low`', text)
         self.assertIn('to approve this exact candidate (tree `%s`) if every check passes' % envelope['body']['tree'][:7], text)
-        self.assertIn('returns to the sealed review', text)
+        self.assertIn('any difference returns to the sealed review and its Approve, and a failed check stops the prepare.', text)
+        self.assertNotIn('difference or failure', text)
         self.assertNotIn('the go only stages and seals', text)
 
     def test_an_ineligible_preview_names_the_reason_and_says_the_go_only_stages_and_seals(self):

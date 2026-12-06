@@ -193,6 +193,7 @@ def render(packet, digest, controls=(('Approve', 'approve'), ('Reject', 'reject'
         summary += ' Departure flags were unavailable: ' + observations['unavailable']
     out += ['', '### Checks', '', summary, '']
     out.append(table(['Check', 'Result', 'Seconds', 'Expected', 'Run', 'Flag'], rows))
+    out += covered_text(data)
 
     out += ['', '### Limits', '', data.get('limitations') or NONE]
     outside = outside_manifest(packet)
@@ -231,6 +232,15 @@ def sensitivity_text(view):
     level = view.get('approval_sensitivity', NONE)
     before, after = view.get('head_sensitivity'), view.get('candidate_sensitivity')
     return level if before == after else '%s (HEAD %s, candidate %s)' % (level, before, after)
+
+
+def covered_text(data):
+    """The line that names each selected check another check covers, and the check that runs its tests; none without."""
+    covered = data.get('covered') or {}
+    if not covered:
+        return []
+    return ['', 'Covered, not run: ' + ', '.join(code(name) + ' by ' + code(by) for name, by in covered.items()) +
+            '; the covering check runs every test of the check it covers.']
 
 
 def render_preview(facts):
@@ -288,6 +298,7 @@ def render_preview(facts):
     out.append(table(['Check', 'Expected seconds'], rows))
     if data.get('runtime_checks'):
         out += ['', 'Runtime gates: ' + ', '.join(code(gate) for gate in data['runtime_checks']) + '.']
+    out += covered_text(data)
     out += ['', 'Limits: ' + (data.get('limitations') or NONE)]
 
     message = facts['message']
@@ -310,7 +321,7 @@ def render_preview(facts):
             '', '### Go', '']
     if body.get('eligible'):
         out.append(f'Reply {words} to approve this exact candidate (tree {code(str(body["tree"])[:7])}) if every check '
-                   'passes; any difference or failure returns to the sealed review and its Approve.')
+                   'passes; any difference returns to the sealed review and its Approve, and a failed check stops the prepare.')
     else:
         out.append(f'Reply {words} to stage and seal. This manifest is not eligible, so the go only stages and seals; '
                    'the sealed review and its Approve decide.')

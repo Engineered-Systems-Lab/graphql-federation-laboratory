@@ -2,12 +2,12 @@
 import copy
 from fnmatch import fnmatchcase
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import tempfile
 import unittest
 from unittest.mock import patch
 import checkpoint as c
-from governance.tests.lifecycle import test_checkpoint as fixtures
+from governance.tests.lifecycle import checkpoint_fixtures as fixtures
 from governance.tests.fake_git import FakeGit, bare_tool
 import repo_paths as rp
 
@@ -41,6 +41,58 @@ def extension_checks():
     return names
 
 
+def runner_options(argv):
+    """The test runner's options of a policy command, parsed by the parser of governance/tests/run_tests.py itself, so
+    that long forms (`--start`, `--pattern`), joined forms (`-kName`), `--exclude` and a missing `-s` (the start `.`) read
+    as the runner reads them."""
+    from governance.tests import run_tests
+    options = run_tests.argument_parser().parse_args(argv)
+    options.start = options.start or ['.']
+    return options
+
+
+def runs_file(options, path):
+    """True when a command with these runner options discovers the test file `path`: one of its start folders holds it,
+    its pattern matches its name and no `--exclude` pattern does (a `-k` filter is judged by the caller)."""
+    name = PurePosixPath(path).name
+    return (fnmatchcase(name, options.pattern) and not any(fnmatchcase(name, item) for item in options.exclude)
+            and any(PurePosixPath(path).is_relative_to(start) for start in options.start))
+
+
+def filtered_skips(path, checks):
+    """The tests of the test file `path` that a check running part of the file skips by its `-k` filter: {check id: [test id]}.
+
+    A check reaches the file when one of its `-s` folders holds it and its `-p` pattern matches its name, as the runner
+    discovers; a check without a filter runs all of it, and a filter that selects none of its tests, such as one that
+    names other modules, does not run it. Only a filter that runs some of the file's tests and not all is reported."""
+    ids = None
+    found = {}
+    for check in checks:
+        argv = check['argv']
+        if 'governance/tools/run_tests.py' not in argv:
+            continue
+        options = runner_options(argv[argv.index('governance/tools/run_tests.py') + 1:])
+        if not options.k or not runs_file(options, path):
+            continue
+        if ids is None:
+            suite = unittest.defaultTestLoader.loadTestsFromName('.'.join(PurePosixPath(path).with_suffix('').parts))
+            ids, pending = [], [suite]
+            while pending:
+                for test in pending.pop():
+                    (pending.append(test) if isinstance(test, unittest.TestSuite) else ids.append(test.id()))
+        filters = [k if '*' in k else '*' + k + '*' for k in options.k]  # as the runner and unittest -k wrap them
+        skipped = sorted(i for i in ids if not any(fnmatchcase(i, k) for k in filters))
+        if skipped and len(skipped) < len(ids):
+            found[check['id']] = skipped
+    return found
+
+
+# These tests pin the impact selection. The covers committed at HEAD would drop a covered check from it, here and in a
+# copy whose HEAD holds them, so they are left out; test_check_coverage.py and the evidence tests test the covers.
+NO_COVERS = patch.object(c.Checkpoint, 'committed_policy', new=lambda self: None)
+
+
+@NO_COVERS
 class ScopeTest(unittest.TestCase):
     def variant(self, **kwargs):
         """A checkpoint whose root holds an edited copy of the table; policy and profiles stay in memory."""
@@ -80,6 +132,49 @@ class ScopeTest(unittest.TestCase):
             with self.subTest(pattern=pattern):
                 self.assertTrue(any(fnmatchcase(module, match) for module in modules),
                                 'Metadata filter matches no lifecycle test module: ' + pattern)
+
+    def test_a_filtered_check_runs_every_test_of_a_test_file_it_selects(self):
+        # A change confined to a test file must run the tests it edits: a check that the file's own row selects and
+        # that runs part of the file with a -k filter must not leave a test of it out, as -k CheckpointTest once left
+        # out the runtime overlay and scratch classes of test_checkpoint.py.
+        tracked = sorted(p.relative_to(REPO).as_posix() for p in (REPO / 'governance').rglob('test_*.py'))
+        filtered = 0
+        for path in tracked:
+            if self.tool.table(self.policy, self.profiles).resolve(path) is None:
+                continue
+            checks = self.select([path])[1]['checks']
+            filtered += any('-k' in check['argv'] for check in checks)
+            with self.subTest(path=path):
+                self.assertEqual(filtered_skips(path, checks), {})
+        self.assertGreater(filtered, 0, 'no test file selects a filtered check, so nothing was compared')
+        # The comparison sees a filter that leaves a class out.
+        narrow = dict(self.policy['commands'])
+        argv = list(narrow['checkpoint-invariants'])
+        argv[argv.index('CheckpointTest')] = 'RequiredContinuityCheckpointTest'
+        skipped = filtered_skips('governance/tests/lifecycle/test_checkpoint.py',
+                                 [{'id': 'checkpoint-invariants', 'argv': argv}])
+        self.assertTrue(skipped['checkpoint-invariants'])
+        self.assertTrue(all('.CheckpointTest.' in test for test in skipped['checkpoint-invariants']))
+        runner = ['{python}', '-B', 'governance/tools/run_tests.py']
+        for forms in (['--start', 'governance/tests', '--pattern', 'test_checkpoint.py', '-kRequiredContinuityCheckpointTest'],
+                      ['-p', 'test_checkpoint.py', '-k', 'RequiredContinuityCheckpointTest']):  # no -s: the start is `.`
+            with self.subTest(forms=forms):
+                self.assertIn('check', filtered_skips('governance/tests/lifecycle/test_checkpoint.py',
+                                                      [{'id': 'check', 'argv': runner + forms}]))
+
+    def test_an_edit_to_the_shared_checkpoint_fixtures_runs_every_module_that_uses_them(self):
+        helper = 'governance/tests/lifecycle/checkpoint_fixtures.py'
+        checks = self.select([helper])[1]['checks']
+        users = sorted(p.relative_to(REPO).as_posix() for folder in ('governance/tests', 'governance/config')
+                       for p in (REPO / folder).rglob('test_*.py')
+                       if 'checkpoint_fixtures' in p.read_text(encoding='utf-8'))
+        self.assertGreater(len(users), 5)
+        for path in users:
+            with self.subTest(path=path):
+                runs = [check['id'] for check in checks if 'governance/tools/run_tests.py' in check['argv']
+                        for options in [runner_options(check['argv'][check['argv'].index('governance/tools/run_tests.py') + 1:])]
+                        if not options.k and runs_file(options, path)]
+                self.assertTrue(runs, path + ' uses the shared fixtures, but no check of their row runs it')
 
     def test_record_only_including_index_and_progress(self):
         paths = ['devlog/new.md', rp.PROGRESS]
@@ -159,6 +254,7 @@ class ScopeTest(unittest.TestCase):
             self.tool.check_commands(broken, self.policy, False)
 
 
+@NO_COVERS
 class ImpactTest(unittest.TestCase):
     setUp = ScopeTest.setUp
     variant = ScopeTest.variant
@@ -178,8 +274,11 @@ class ImpactTest(unittest.TestCase):
 
     def test_policy_selector_selects_selector_and_integrity(self):
         for path in (c.POLICY, c.PROFILES, 'governance/config/conformance/test_checkpoint_scope.py'):
+            # The policy and the profiles declare every extension's checks and invariants, so they also run the slow
+            # extension removal check.
+            removal = {'extension-removal'} if path in (c.POLICY, c.PROFILES) else set()
             self.assertEqual(self.ids([path]), {'continuity', 'checkpoint-selector', 'checkpoint-invariants', 'commit-metadata',
-                                                CONFORMANCE})
+                                                CONFORMANCE} | removal)
 
     def test_four_document_guidance_is_lightweight(self):
         manifest = ['AGENTS.md', 'governance/CONSTRAINTS.md', rp.DECISIONS,
@@ -318,6 +417,21 @@ class ImpactTest(unittest.TestCase):
         with patch.object(self.tool, 'changed_symbols', return_value=list(mapped) + ['Selection.in_runtime']):
             self.assertNotIn('governance-regressions', self.ids([rp.CHECKPOINT_SELECTION]))
 
+    def test_the_selection_methods_early_approval_decides_on_select_its_tests(self):
+        # Early approval decides on the candidate and HEAD tables' sensitivity and the sealed sensitivity fields, the
+        # runtime boundary at HEAD and in the candidate, and the selection its go binds, refusals included: a change to
+        # any of these runs its tests.
+        for symbol in ('Selection.derive_selection', 'Selection.committed_table', 'Selection.in_runtime',
+                       'Selection.table', 'Selection.head_table', 'Selection.attach_classification'):
+            with self.subTest(symbol=symbol), patch.object(self.tool, 'changed_symbols', return_value=[symbol]):
+                ids = self.ids([rp.CHECKPOINT_SELECTION])
+                self.assertIn('early-approval-tests', ids)
+                self.assertNotIn('governance-regressions', ids)
+        # The covers the selection reads at HEAD are proved by the evidence tests' fixture prepares.
+        for symbol in ('Selection.committed_policy', 'Selection.select_impact'):
+            with self.subTest(symbol=symbol), patch.object(self.tool, 'changed_symbols', return_value=[symbol]):
+                self.assertIn('checkpoint-evidence', self.ids([rp.CHECKPOINT_SELECTION]))
+
     def test_declared_component_dependency_selects_union_without_cross_leak(self):
         # Future component mappings are fixture policy only; no runtime execution.
         policy, profiles = copy.deepcopy(self.policy), copy.deepcopy(self.profiles)
@@ -353,6 +467,7 @@ class ImpactTest(unittest.TestCase):
         self.assertEqual(ids(['beta.xml']), ids(['shared.xml']))
 
 
+@NO_COVERS
 class RuntimeComponentTest(unittest.TestCase):
     """The runtime-gate mechanism with two synthetic components; the template ships none, an adopter adds its own."""
     ROWS = {
@@ -469,9 +584,10 @@ class SymbolDiffTest(unittest.TestCase):
             self.assertIsNone(tool.changed_symbols('module.py'))
 
 
+@NO_COVERS
 class ScopeTransactionTest(unittest.TestCase):
     def setUp(self):
-        self.fixture = fixtures.CheckpointTest()
+        self.fixture = fixtures.CheckpointFixture()
         self.addCleanup(self.fixture.doCleanups)
         self.fixture.setUp()
         f = self.fixture
@@ -519,6 +635,7 @@ class ScopeTransactionTest(unittest.TestCase):
         self.assertEqual(f.tool.load()['state'], 'prepare-failed')
 
 
+@NO_COVERS
 class CategoryTransactionTest(unittest.TestCase):
     def test_every_profile_keeps_exact_approval_integrity_and_continuity(self):
         # Actual G018 transactions in disposable repositories; component/runtime
@@ -528,7 +645,7 @@ class CategoryTransactionTest(unittest.TestCase):
                  ('runtime', 'component-b'), ('mixed', 'governance+tooling')]
         for category, profile_name in cases:
             with self.subTest(profile=profile_name):
-                f = fixtures.CheckpointTest()
+                f = fixtures.CheckpointFixture()
                 try:
                     f.setUp()
                     names = profile_name.split('+')
@@ -563,17 +680,20 @@ class CategoryTransactionTest(unittest.TestCase):
                     f.doCleanups()
 
 
+@NO_COVERS
 class ProjectArtifactScopeTest(unittest.TestCase):
     # Independent check expectations. Extension consumers assert their full selection in their own tests.
     BASE = {'continuity', 'continuity-regressions'}
     SELECTOR = {'checkpoint-selector', 'commit-metadata', 'checkpoint-invariants'}
     WORKTREES = {'checkpoint-worktrees', 'checkpoint-reconcile', 'checkpoint-evidence', 'checkpoint-invariants'}
     EXPECTED = {
-        'ARTIFACT-CLASSIFICATION.md': ('governance', 'governance', {'classification-tests', 'checkpoint-selector'}),
+        'ARTIFACT-CLASSIFICATION.md': ('governance', 'governance', {'classification-tests', 'checkpoint-selector',
+                                                                     'checkpoint-overlay'}),
         'CONSTRAINTS.md': ('governance', 'governance', set()),
         'DECISIONS.md': ('governance', 'governance', set()),
         'RATIONALE.md': ('record', 'record-only', set()),
-        'config/artifact-classification-golden.json': ('tooling', 'tooling', {'classification-tests', 'checkpoint-selector'}),
+        'config/artifact-classification-golden.json': ('tooling', 'tooling', {'classification-tests', 'checkpoint-selector',
+                                                                              'checkpoint-overlay'}),
         'config/checkpoint-policy.json': ('tooling', 'tooling', SELECTOR),
         'config/checkpoint-profiles.json': ('tooling', 'tooling', SELECTOR),
         'config/checkpoint-features.toml': ('tooling', 'tooling', WORKTREES | {'early-approval-tests', 'test-runner-tests'}),

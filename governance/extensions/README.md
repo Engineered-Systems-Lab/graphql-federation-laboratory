@@ -17,7 +17,7 @@ The decision is [G042](../DECISIONS.md#g042---the-core-never-depends-on-an-exten
 | --- | --- |
 | Code, scripts, user interface, its own README and design | `governance/extensions/<name>/` |
 | Its tests | `governance/tests/extensions/<name>/`, a package like the other test folders |
-| Its manifest | `governance/extensions/<name>/extension.json`: the folder, the test folder, the policy commands, impact invariants and commit subclasses it owns, the project files it reads, and the names that mark it in files (`markers`) and in prose (`prose`); optionally a `group`, `{"label": "<name>", "paths": ["<exact document path>", ...]}`, that names the extension's documents for a document browser such as Mission Control, which shows them as one group and reads them as inputs, and loses both when the manifest goes |
+| Its manifest | `governance/extensions/<name>/extension.json`: the folder, the test folder, the policy commands, impact invariants and commit subclasses it owns, the project files it reads, and the names that mark it in files (`markers`) and in prose (`prose`); optionally a `group`, `{"label": "<name>", "paths": ["<exact document path>", ...]}`, that names the extension's documents for a document browser such as Mission Control, which shows them as one group and reads them as inputs, and loses both when the manifest goes; optionally `readiness`, a list of commands (each a list of strings, with `{python}`, `{revision}` and `{output}` filled in) that the release check runs in a populated adopter before and after its upgrade ([Releasing Comitas](../PROJECT-LIFECYCLE.md#releasing-comitas)), which go with the manifest |
 | Its rows | the rows of the [artifact classification table](../ARTIFACT-CLASSIFICATION.md) under its two folders, with their entries in the golden pin; the commands in the policy; the invariants and the subclass in the profiles |
 | Its project part, if any | a file in `project-governance/` that the extension reads when it is present |
 
@@ -42,7 +42,7 @@ It does these steps, which are the mechanical part of the list:
 5. Turns every Markdown link into the removed folders into plain text, so no link breaks.
 6. Fails, naming each line, if a row, an entry or a name of the extension is still in one of those four configuration files.
 
-`--all` removes every extension and then the extension layer itself: `governance/extensions/` (this README and the script) and `governance/tests/extensions/`.
+`--all` removes every extension and then the extension layer itself: `governance/extensions/` (this README and the script), `governance/tests/extensions/`, and the layer's own policy command (`extension-layer-tests`) and impact invariant (`extension-layer`). A removed command also leaves the policy's `covers`.
 
 Then edit by hand the document lines that name the extension (the script prints where they are). The decisions and the rationale keep their text as history.
 
@@ -63,7 +63,10 @@ Then edit by hand the document lines that name the extension (the script prints 
 
 ## Checking it
 
-`governance/config/conformance/test_extension_removal.py` proves the rule on every run of the suite. It copies the tracked tree into a temporary directory, runs `remove_extension.py --all` there, deletes nothing else by hand, checks that no tracked file of the copy other than a document still names an extension, turns the copy into a Git repository with the environment's identity (no Git configuration is read or written) and runs the tests of the areas most likely to depend on an extension: the classification table and its golden pin, the continuity checker on the copy, the checkpoint scope selector, the shared paths, the commit-metadata vocabulary, the modes of the shipped scripts, link retargeting and the agent pointer. A full suite inside a test would be too slow; these areas are the ones that read the real table, policy and profiles. A file that is new and not yet added to Git is not copied: add it first.
+The rule is proved in two modules of `governance/config/conformance/`, which share the helper `extension_removal.py`. Each copies the tracked tree into a temporary directory, runs the removal there, deletes nothing else by hand and turns the copy into a Git repository with the environment's identity (no Git configuration is read or written). A file that is new and not yet added to Git is not copied: add it first.
+
+- `test_extension_removal.py`, the quick part, runs on every change to the conformance folder: after `--all` it checks that the folders are gone, that no tracked file of the copy other than a document still names an extension, and that the continuity checker passes on the copy; after removing each extension alone it checks that the layer and the core stay consistent.
+- `test_extension_removal_areas.py`, the slow part, runs in the copy the tests of the areas most likely to depend on an extension, all at once: the classification table and its golden pin, the continuity checker, the checkpoint scope selector, the shared paths, the commit-metadata vocabulary, the modes of the shipped scripts, link retargeting, the agent pointer, the local Job helper and the check coverage guard. These areas are the ones that read the real table, policy and profiles; a full suite inside a test would be too slow. Its own check, `extension-removal`, runs it when a change can affect the removal: the script, an extension's manifest, the policy, the profiles or the removal tests. The full suite and release readiness always run it.
 
 ## Adding an extension
 

@@ -10,7 +10,7 @@ import unittest.mock
 
 import checkpoint as c
 from governance.tools.lifecycle import review_render as r
-from governance.tests.lifecycle import test_checkpoint as fixtures
+from governance.tests.lifecycle import checkpoint_fixtures as fixtures
 
 DIGEST = 'a' * 64
 MESSAGE = 'Add the thing\n\n## Part\n- do it\n\nClass: tooling\nWorker: Human\n'
@@ -357,6 +357,17 @@ class PreviewRenderTest(unittest.TestCase):
         self.assertEqual(r.render_preview(facts), r.render_preview(facts))
         self.assertEqual(facts, before)
 
+    def test_a_covered_check_is_named_with_the_check_that_runs_its_tests_in_the_preview_and_the_seal(self):
+        facts = preview_facts()
+        self.assertNotIn('Covered, not run', r.render_preview(facts))
+        facts['profile_data'] = dict(facts['profile_data'], covered={'narrow': 'regressions'})
+        line = 'Covered, not run: `narrow` by `regressions`; the covering check runs every test of the check it covers.'
+        self.assertIn(line, r.render_preview(facts))
+        sealed = packet()
+        sealed['profile_data'] = dict(sealed['profile_data'], covered={'narrow': 'regressions'})
+        self.assertIn(line, r.render(sealed, DIGEST))
+        self.assertNotIn('Covered, not run', r.render(packet(), DIGEST))
+
     def test_an_eligible_preview_says_the_go_approves_the_exact_candidate(self):
         text = r.render_preview(preview_facts(eligible=True))
         self.assertIn('Eligible: every path is within the early approval reach `medium`', text)
@@ -451,7 +462,7 @@ class TransactionTest(unittest.TestCase):
     """The checkpoint attaches the review and captures the estimate before the checks begin."""
 
     def setUp(self):
-        self.f = fixtures.CheckpointTest()
+        self.f = fixtures.CheckpointFixture()
         self.addCleanup(self.f.doCleanups)
         self.f.setUp()
         self.tool = self.f.tool

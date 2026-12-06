@@ -4,6 +4,7 @@ The mode comes from the feature file on the repository's main, so each case comm
 inputs are pinned in test_early_approval; here the runs show that both modes give the same results, that a failure
 exits non-zero and is named, and that the worker cap is respected.
 """
+import io
 import os
 from pathlib import Path
 import re
@@ -79,6 +80,70 @@ class Broken(unittest.TestCase):
 
     def test_fails(self):
         self.fail('failed on purpose')
+'''
+
+
+CLASS_SKIP = '''
+import unittest
+
+
+class Skipped(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        raise unittest.SkipTest('no tool here')
+
+    def test_a(self):
+        pass
+
+    def test_b(self):
+        pass
+
+
+class Plain(unittest.TestCase):
+    def test_runs(self):
+        pass
+'''
+
+MODULE_SKIP = '''
+import unittest
+
+
+def setUpModule():
+    raise unittest.SkipTest('module not usable')
+
+
+class Whole(unittest.TestCase):
+    def test_c(self):
+        pass
+
+    def test_d(self):
+        pass
+'''
+
+CLASS_ERROR = '''
+import unittest
+
+
+class Stopped(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.addClassCleanup(cls.skip_in_cleanup)  # unittest reports it under setUpClass too, after the error
+        raise RuntimeError('fixture broke')
+
+    @staticmethod
+    def skip_in_cleanup():
+        raise unittest.SkipTest('cleanup skipped')
+
+    def test_a(self):
+        pass
+
+    def test_b(self):
+        pass
+
+
+class Fine(unittest.TestCase):
+    def test_runs(self):
+        pass
 '''
 
 
@@ -174,6 +239,29 @@ class RunTestsTest(unittest.TestCase):
         # One folder alone finds only its own tests.
         self.assertEqual(self.outcome(self.run_runner('second')[1])[0], '2')
 
+    def test_an_excluded_module_is_left_out_in_both_modes_and_only_by_its_own_command(self):
+        self.make('parallel_tests = false\n', synth={'test_alpha.py': ALPHA, 'test_beta.py': BETA},
+                  second={'test_gamma.py': BETA})
+        for starts in ('synth', ['synth', 'second']):  # one folder takes unittest's own route without an exclusion
+            with self.subTest(starts=starts):
+                code, output = self.run_runner(starts, '--exclude', 'test_alp*.py')
+                self.assertEqual(code, 0, output)
+                self.assertNotIn('test_alpha', output)
+                self.assertEqual(self.outcome(output)[0], '2' if starts == 'synth' else '4')
+        self.git('rm', '-q', '--cached', FEATURES)
+        (self.repo / FEATURES).write_text('parallel_tests = true\n', newline='\n')
+        self.git('add', FEATURES)
+        self.git('commit', '-m', 'Switch on')
+        code, output = self.run_runner(['synth', 'second'], '--exclude', 'test_alpha.py', '--exclude', 'test_gamma.py')
+        self.assertEqual(code, 0, output)
+        self.assertNotIn('module test_alpha', output)
+        self.assertNotIn('module test_gamma', output)
+        self.assertEqual(self.outcome(output)[0], '2')
+        # A command without the option still discovers every module.
+        self.assertEqual(self.outcome(self.run_runner(['synth', 'second'])[1])[0], '10')
+        # Excluding every module leaves nothing to run, which is a failure, as finding none is.
+        self.assertNotEqual(self.run_runner('second', '--exclude', 'test_*.py')[0], 0)
+
     def test_the_worker_cap_is_respected(self):
         self.make('parallel_tests = true\ntest_workers = 2\n', synth={'test_alpha.py': ALPHA, 'test_beta.py': BETA})
         code, output = self.run_runner('synth')
@@ -198,6 +286,57 @@ class RunTestsTest(unittest.TestCase):
             self.assertRegex(output, r'failed on purpose')
             self.assertEqual(self.outcome(output)[0], '2')
             self.assertTrue(self.outcome(output)[1].startswith('FAILED'))
+
+    def test_a_skip_in_setupclass_or_setupmodule_skips_each_test_behind_it(self):
+        self.make('parallel_tests = true\n', synth={'test_class_skip.py': CLASS_SKIP, 'test_module_skip.py': MODULE_SKIP})
+        code, output = self.run_runner('synth')
+        self.assertEqual(code, 0, output)
+        self.assertEqual(self.outcome(output), ('5', 'OK (skipped=4)'))
+        for test_id, reason in (('test_class_skip.Skipped.test_a', 'no tool here'),
+                                ('test_class_skip.Skipped.test_b', 'no tool here'),
+                                ('test_module_skip.Whole.test_c', 'module not usable'),
+                                ('test_module_skip.Whole.test_d', 'module not usable')):
+            self.assertIn("%s ... skipped '%s'" % (test_id, reason), output)
+        self.assertIn('test_class_skip.Plain.test_runs ... ok', output)
+        self.assertNotIn('not discovered', output)
+        self.assertNotIn('setUp', output)
+
+    def test_an_error_in_setupclass_fails_the_run_and_names_each_test_it_stopped(self):
+        self.make('parallel_tests = true\n', synth={'test_class_error.py': CLASS_ERROR})
+        code, output = self.run_runner('synth')
+        self.assertEqual(code, 1, output)
+        # The unit's captured output, printed above the totals, holds unittest's own count, so read the last ones.
+        self.assertEqual(output.rstrip().splitlines()[-1], 'FAILED (failures=0, errors=2)')
+        self.assertEqual(re.findall(r'^Ran (\d+) tests', output, re.M)[-1], '3')
+        self.assertIn('not passing: test_class_error.Stopped.test_a', output)
+        self.assertIn('not passing: test_class_error.Stopped.test_b', output)
+        self.assertIn('fixture broke', output)
+        self.assertIn('test_class_error.Fine.test_runs ... ok', output)
+        self.assertNotIn('not discovered', output)
+
+    def test_a_stopped_run_gives_no_fixture_skip_to_the_tests_it_never_reached(self):
+        class Skips(unittest.TestCase):
+            @classmethod
+            def setUpClass(cls):
+                raise unittest.SkipTest('no tool here')
+
+            def test_a(self):
+                pass
+
+            def test_b(self):
+                pass
+
+        class Fails(unittest.TestCase):
+            def test_stop(self):
+                self.fail('stops a failfast run')
+
+        tests = [Skips('test_a'), Fails('test_stop'), Skips('test_b')]
+        result = unittest.TextTestRunner(stream=io.StringIO(), failfast=True, resultclass=runner.Statuses).run(
+            unittest.TestSuite(tests))
+        result.settle(tests)
+        # Skips.test_b was never reached: it keeps no status, so the runner counts it as an error.
+        self.assertNotIn(tests[2].id(), result.status)
+        self.assertEqual(result.status[tests[1].id()], 'FAIL')
 
     def test_a_missing_key_runs_sequentially_and_says_why(self):
         self.make('early_approval_reach = "low"\n', synth={'test_beta.py': BETA})

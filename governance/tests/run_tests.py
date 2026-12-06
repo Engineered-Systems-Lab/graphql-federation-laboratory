@@ -5,7 +5,9 @@ after another. This script discovers the tests as `python -m unittest discover -
 to discover in several folders, as the framework's tests and the configuration keep their tests apart), with one addition:
 a start folder inside a package (it and the folders above it carry an `__init__.py`) is discovered from the folder above
 the outermost package, as `unittest discover -s START -t TOP` does, so its tests keep dotted names rooted at the
-repository (`governance.tests.lifecycle.test_checkpoint`). Any other folder is discovered exactly as unittest does. It then runs
+repository (`governance.tests.lifecycle.test_checkpoint`). Any other folder is discovered exactly as unittest does.
+`--exclude NAME` (repeatable, a pattern like `-p`) then leaves out every test of a module whose file name matches it, so a
+check can run a folder but one slow module, which its own check runs; a command without it discovers everything. It then runs
 them in parallel or, when the committed feature switch says so, sequentially through unittest itself.
 The mode is read from `project-governance/config/checkpoint-features.toml` on main's tip (keys `parallel_tests` and
 `test_workers`, see early_approval.test_settings), never from the environment, and is printed first so that the
@@ -19,6 +21,7 @@ periodic independence runs.
 """
 import argparse
 import contextlib
+import fnmatch
 import hashlib
 import io
 import multiprocessing
@@ -26,6 +29,7 @@ import os
 from pathlib import Path
 import queue
 import random
+import re
 import shutil
 import subprocess
 import sys
@@ -71,12 +75,21 @@ def top_level(start):
     return top
 
 
-def discover_all(loader, starts, pattern):
-    """The tests of every start folder, discovered as `unittest discover -s START -t TOP -p PATTERN` does for each."""
+def discover_all(loader, starts, pattern, excludes=()):
+    """The tests of every start folder, discovered as `unittest discover -s START -t TOP -p PATTERN` does for each,
+    without the tests of a module whose file name matches one of `excludes`."""
     suite = unittest.TestSuite()
     for start in starts:
         suite.addTests(loader.discover(start, pattern, top_level_dir=str(top_level(start))))
-    return suite
+    if not excludes:
+        return suite
+    return unittest.TestSuite(test for test in walk(suite) if not excluded(test, excludes))
+
+
+def excluded(test, excludes):
+    """True when the test belongs to a module whose file name matches one of the exclude patterns."""
+    name = type(test).__module__.rsplit('.', 1)[-1] + '.py'
+    return any(fnmatch.fnmatchcase(name, pattern) for pattern in excludes)
 
 
 def make_loader(patterns):
@@ -128,10 +141,41 @@ def seeded(seed, name):
     return hashlib.sha256((seed + name).encode()).hexdigest()
 
 
+FIXTURE = re.compile(r'(setUpClass|setUpModule) \((.+)\)')
+
+
+def fixture_owner(test, kind):
+    """The name unittest gives the class or module of `test` in a `setUpClass (...)` or `setUpModule (...)` report."""
+    cls = type(test)
+    return cls.__module__ + '.' + cls.__qualname__ if kind == 'setUpClass' else cls.__module__
+
+
 class Statuses(unittest.TextTestResult):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.status = {}
+        self.status, self.reasons = {}, {}
+
+    def settle(self, tests):
+        """Give a skip or an error of setUpClass or setUpModule to the tests of that class or module that it stopped.
+
+        unittest reports it as one pseudo-test, `setUpClass (<module>.<class>)` or `setUpModule (<module>)`, and runs
+        none of the tests behind it. Each loaded test of that class or module with no status of its own takes the
+        pseudo-test's status and reason, and the pseudo-test is dropped. Any other pseudo-test, such as an error of
+        tearDownClass, and one that stopped no test stay as they are. A run that was told to stop gives nothing: its
+        unreported tests may never have reached the fixture, so they stay without a status and count as errors.
+        """
+        if self.shouldStop:
+            return
+        for name in [n for n in self.status if FIXTURE.fullmatch(n)]:
+            kind, owner = FIXTURE.fullmatch(name).groups()
+            stopped = [t.id() for t in tests if t.id() not in self.status and fixture_owner(t, kind) == owner]
+            if not stopped:
+                continue
+            value, reason = self.status.pop(name), self.reasons.pop(name, None)
+            for test_id in stopped:
+                self.status[test_id] = value
+                if reason is not None:
+                    self.reasons[test_id] = reason
 
     def addSuccess(self, test):
         self.status[test.id()] = 'ok'
@@ -146,7 +190,11 @@ class Statuses(unittest.TextTestResult):
         super().addError(test, err)
 
     def addSkip(self, test, reason):
-        self.status[test.id()] = 'skip'
+        # unittest reports a class or module cleanup that fails after its setup under the setup's own name, so a skip
+        # there never hides the setup's error.
+        if self.status.get(test.id()) != 'ERROR':
+            self.status[test.id()] = 'skip'
+            self.reasons[test.id()] = reason
         super().addSkip(test, reason)
 
     def addExpectedFailure(self, test, err):
@@ -164,14 +212,17 @@ class Statuses(unittest.TextTestResult):
 
 
 def run_unit(loader, names, shuffle):
-    """Run the named tests in this process; the captured output and a status per test id."""
+    """Run the named tests in this process; a status per test id, the reason per skipped test id and the captured
+    output."""
     if shuffle is not None:
         names = sorted(names, key=lambda n: seeded(shuffle, n))
     suite = unittest.TestSuite([loader.loadTestsFromName(name) for name in names])
+    tests = list(walk(suite))  # Before the run, which empties the suite.
     stream = io.StringIO()
     with contextlib.redirect_stdout(stream), contextlib.redirect_stderr(stream):
         result = unittest.TextTestRunner(stream=stream, verbosity=0, resultclass=Statuses).run(suite)
-    return result.status, stream.getvalue()
+    result.settle(tests)
+    return result.status, result.reasons, stream.getvalue()
 
 
 def worker(number, tasks, results, config):
@@ -203,15 +254,15 @@ def worker(number, tasks, results, config):
         before = os.fstat(log).st_size
         started = time.monotonic()
         try:
-            status, output = run_unit(loader, [name] if kind == 'module' else ids, shuffle)
+            status, reasons, output = run_unit(loader, [name] if kind == 'module' else ids, shuffle)
         except BaseException as error:  # A unit that cannot even load is a failure of that unit, never a crash.
-            status, output = {i: 'ERROR' for i in ids}, 'the unit could not run: %r\n' % (error,)
+            status, reasons, output = {i: 'ERROR' for i in ids}, {}, 'the unit could not run: %r\n' % (error,)
         for stream in (sys.stdout, sys.stderr):
             stream.flush()
         with open(log_path, 'rb') as stray:
             stray.seek(before)
             noise = stray.read().decode('utf-8', 'replace')
-        results.put(('done', number, name, {'status': status, 'output': output + noise,
+        results.put(('done', number, name, {'status': status, 'reasons': reasons, 'output': output + noise,
                                             'seconds': time.monotonic() - started}))
 
 
@@ -267,12 +318,13 @@ def run_parallel(args, tests, workers, label):
     for name in sorted(modules):
         print('  module %s: %d tests' % (name, modules[name]), flush=True)
     started = time.monotonic()
-    status, outputs = {}, []
+    status, reasons, outputs = {}, {}, []
     for test in local:  # Only this process can load these (for example a module skipped at import).
         buffer = io.StringIO()
         runner = unittest.TextTestRunner(stream=buffer, verbosity=0, resultclass=Statuses)
         outcome = runner.run(test)
         status.update(outcome.status)
+        reasons.update(outcome.reasons)
         if not outcome.wasSuccessful():
             outputs.append(('local test ' + test.id(), buffer.getvalue()))
     if args.shuffle is not None:
@@ -313,6 +365,7 @@ def run_parallel(args, tests, workers, label):
             running.pop(number, None)
             waiting.pop(name, None)
             status.update(payload['status'])
+            reasons.update(payload['reasons'])
             if any(s not in PASSING for s in payload['status'].values()):
                 outputs.append(('unit ' + name, payload['output']))
         for process in processes:
@@ -326,7 +379,7 @@ def run_parallel(args, tests, workers, label):
     for missing in sorted(expected - status.keys()):
         status[missing] = 'ERROR'
     elapsed = time.monotonic() - started
-    return report(args, status, outputs, expected, elapsed)
+    return report(args, status, outputs, expected, elapsed, reasons)
 
 
 def died(ids, status, outputs, name, code):
@@ -335,10 +388,13 @@ def died(ids, status, outputs, name, code):
     outputs.append(('unit ' + name, 'the worker process stopped (%s) while running this unit\n' % (code,)))
 
 
-def report(args, status, outputs, expected, elapsed):
+def report(args, status, outputs, expected, elapsed, reasons):
     if args.v:
         for test_id in sorted(status):
-            print('%s ... %s' % (test_id, STATUS_WORDS.get(status[test_id], status[test_id])))
+            word = STATUS_WORDS.get(status[test_id], status[test_id])
+            if status[test_id] == 'skip' and test_id in reasons:
+                word += ' %r' % (reasons[test_id],)  # As unittest -v prints it.
+            print('%s ... %s' % (test_id, word))
     for title, text in outputs:
         print('=' * 70 + '\n' + title + '\n' + '-' * 70 + '\n' + text.rstrip() + '\n')
     counts = {}
@@ -365,30 +421,37 @@ def report(args, status, outputs, expected, elapsed):
     return 0
 
 
-def main(argv=None):
+def argument_parser():
+    """The runner's options, which the conformance tests also read to see what a policy command discovers."""
     parser = argparse.ArgumentParser(description='Run discovered unittest tests in parallel or sequentially.')
     parser.add_argument('-s', '--start', action='append', default=None,
                         help='folder to discover tests in; repeat it to discover in several folders')
     parser.add_argument('-p', '--pattern', default='test*.py')
     parser.add_argument('-k', action='append', default=[])
+    parser.add_argument('--exclude', action='append', default=[],
+                        help='leave out the tests of a module whose file name matches this pattern; repeat it for several')
     parser.add_argument('-v', action='store_true')
     parser.add_argument('--shuffle', default=None, help='shuffle units and order inside a unit with this seed')
-    args = parser.parse_args(argv)
+    return parser
+
+
+def main(argv=None):
+    args = argument_parser().parse_args(argv)
     args.start = args.start or ['.']
     settings = early_approval.test_settings(Repository(Path.cwd()))
     if not settings['parallel']:
         print('test-runner: mode=sequential (%s)%s' % (
             settings['reason'], ' shuffle ignored' if args.shuffle is not None else ''), flush=True)
-        if len(args.start) == 1:
+        if len(args.start) == 1 and not args.exclude:
             unittest.main(module=None, exit=True, argv=['unittest', 'discover', '-s', args.start[0], '-t', str(top_level(args.start[0])), '-p', args.pattern] +
                           (['-v'] if args.v else []) + [x for p in args.k for x in ('-k', p)])
-        suite = discover_all(make_loader(args.k), args.start, args.pattern)
+        suite = discover_all(make_loader(args.k), args.start, args.pattern, args.exclude)
         if not suite.countTestCases():
             print('test-runner: no tests found', file=sys.stderr)
             return 5
         return 0 if unittest.TextTestRunner(verbosity=2 if args.v else 1).run(suite).wasSuccessful() else 1
     loader = make_loader(args.k)
-    tests = list(walk(discover_all(loader, args.start, args.pattern)))
+    tests = list(walk(discover_all(loader, args.start, args.pattern, args.exclude)))
     if not tests:
         print('test-runner: no tests found', file=sys.stderr)
         return 5

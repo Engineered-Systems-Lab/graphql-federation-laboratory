@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 from governance.tools.continuity import artifact_classification
 import checkpoint as c
 from governance.tools.lifecycle import commit_metadata as m
-from governance.tests.lifecycle import test_checkpoint
+from governance.tests.lifecycle import checkpoint_fixtures
 import repo_paths as rp
 
 
@@ -208,11 +208,17 @@ class MetadataTest(unittest.TestCase):
         self.assertEqual(m.reconstruct(plain, ['unknown.txt'], self.policy, self.profiles, table)['subclasses'], [])
 
     def test_reconstruction_uses_historical_paths_for_deleted_files(self):
-        historical = (chr(10) + '## Historical paths table' + chr(10) + chr(10) + '| Path | Class | Subclass |' + chr(10) +
-                      '| --- | --- | --- |' + chr(10) + '| `docs/WORKTREE-WORKFLOW.md` | governance | - |' + chr(10))
-        root = rp.ROOT
-        table = artifact_classification.parse_table((root / c.TABLE).read_text(encoding='utf-8') + historical,
-                                                    self.profiles)
+        row = '| `docs/WORKTREE-WORKFLOW.md` | governance | - |'
+        text = (rp.ROOT / c.TABLE).read_text(encoding='utf-8')
+        lines = text.split(chr(10))
+        if artifact_classification.HISTORICAL_HEADER in lines:
+            # The real table keeps its own Historical paths rows, and a table holds one such table: add the row to it.
+            first = lines.index(artifact_classification.HISTORICAL_HEADER) + 2
+            text = chr(10).join(lines[:first] + [row] + lines[first:])
+        else:
+            text += chr(10).join(['', '## Historical paths table', '', artifact_classification.HISTORICAL_HEADER,
+                                  artifact_classification.HISTORICAL_SEPARATOR, row, ''])
+        table = artifact_classification.parse_table(text, self.profiles)
         value = m.reconstruct('Old change\n\nWorker: Human', ['docs/WORKTREE-WORKFLOW.md'],
                               self.policy, self.profiles, table)
         self.assertEqual(value['classes'], ['governance'])
@@ -221,7 +227,7 @@ class MetadataTest(unittest.TestCase):
             m.classify_paths([rp.AGENTS], self.policy, self.profiles)
 
     def test_new_prepare_requires_metadata_before_any_staging(self):
-        fixture = test_checkpoint.CheckpointTest('test_active_hook_rejected')
+        fixture = checkpoint_fixtures.CheckpointFixture()
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
         policy = copy.deepcopy(fixture.policy)
@@ -268,7 +274,7 @@ class MetadataTest(unittest.TestCase):
                 m.validate_worker_context(metadata, context)
 
     def test_prepare_rejects_omitted_known_ai_configuration_before_staging(self):
-        fixture = test_checkpoint.CheckpointTest('test_active_hook_rejected')
+        fixture = checkpoint_fixtures.CheckpointFixture()
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
         policy = copy.deepcopy(fixture.policy)
@@ -382,7 +388,7 @@ class WorkerBootstrapTest(unittest.TestCase):
                 m.validate_worker_context({'worker': 'OpenAI Codex [fabricated]'}, value)
 
     def test_prepare_seals_frozen_context_and_later_stages_never_resolve(self):
-        fixture = test_checkpoint.CheckpointTest('test_active_hook_rejected')
+        fixture = checkpoint_fixtures.CheckpointFixture()
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
         policy = copy.deepcopy(fixture.policy)

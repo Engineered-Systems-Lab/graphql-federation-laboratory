@@ -19,7 +19,7 @@ from governance.tools.worktrees import append_lists as A
 from governance.tools.worktrees import claims
 from governance.tools.lifecycle import early_approval as ea
 from governance.tools.support import local_state
-from governance.tests.lifecycle import test_checkpoint as fixtures
+from governance.tests.lifecycle import checkpoint_fixtures as fixtures
 from governance.tools.continuity import validate_continuity as continuity
 from governance.tools.worktrees import guard as w
 import repo_paths as rp
@@ -114,7 +114,7 @@ runpy.run_path(sys.argv[0], run_name='__main__')
 
 class WorktreeTest(unittest.TestCase):
     def setUp(self):
-        self.f = fixtures.CheckpointTest()
+        self.f = fixtures.CheckpointFixture()
         self.addCleanup(self.f.doCleanups)
         self.f.setUp()
         self.root = self.f.root
@@ -1336,7 +1336,8 @@ class GoCarryTest(unittest.TestCase):
     def edit(self, line=9, text='owned edit'):
         lines = self.LINES.splitlines(keepends=True)
         lines[line - 1] = text + '\n'
-        (self.path / 'a.txt').write_text(''.join(lines))
+        # CRLF on every system: what Git's checkout writes under the fixture's core.autocrlf=true, as Windows' text mode does.
+        (self.path / 'a.txt').write_text(''.join(lines), newline='\r\n')
 
     def go_record(self, t, preview, reply='go'):
         body = preview['body']

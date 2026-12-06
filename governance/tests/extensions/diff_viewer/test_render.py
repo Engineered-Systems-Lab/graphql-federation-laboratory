@@ -62,7 +62,6 @@ class Fixture(unittest.TestCase):
         git(self.root, 'commit', '-q', '-m', 'base')
         self.parent = git(self.root, 'rev-parse', 'HEAD')
         write(self.root, 'a.txt', 'one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten <script>alert("&")</script>\n')
-        git(self.root, 'update-index', '--chmod=+x', 'run.sh')
         (self.root / 'gone.txt').unlink()
         write(self.root, 'new.txt', 'brand new\n')
         write(self.root, 'tricky.tmp', 'a < b && "c"\n')  # the name goes into the index directly, as a name with markup cannot live on Windows
@@ -70,6 +69,7 @@ class Fixture(unittest.TestCase):
         (self.root / 'tricky.tmp').unlink()
         write(self.root, 'bin.dat', b'\x00\x01\x02binary')
         git(self.root, 'add', '-A')
+        git(self.root, 'update-index', '--chmod=+x', 'run.sh')  # after add -A, which restages the file's mode from the disk where core.filemode is true
         git(self.root, 'update-index', '--add', '--cacheinfo', '100644,%s,%s' % (blob, TRICKY))
         git(self.root, 'commit', '-q', '-m', 'candidate')
         self.tree = git(self.root, 'rev-parse', 'HEAD^{tree}')
@@ -478,7 +478,8 @@ class DiskLinkTest(unittest.TestCase):
             os.symlink(outside, link, target_is_directory=True)
         except (OSError, NotImplementedError):
             self.skipTest('symbolic links need a system setting here')
-        self.addCleanup(lambda: link.is_symlink() and os.rmdir(link))  # a directory link is removed with rmdir, never recursively
+        # A directory link is removed on its own, never recursively: with rmdir on Windows, where it is a directory, and with unlink elsewhere.
+        self.addCleanup(lambda: link.is_symlink() and (os.rmdir if os.name == 'nt' else os.unlink)(link))
         self.assertFalse(render.inside(self.root, link))
         self.assertFalse(render.inside(self.root, link / 'mod.txt'))
         self.assertTrue(render.inside(self.root, self.root / 'dir with space'))
@@ -1228,6 +1229,22 @@ class RoundsTest(RoundsFixture):
         moved, _ = render.load_rounds(self.root, render.SEALED, dict(self.record(), id='s' * 32, tree=self.parent))  # no preview has this tree: one more round of its own
         self.assertEqual([(r['number'], r['id']) for r in moved][-1], (4, None))
 
+    def test_the_page_name_title_and_bar_carry_the_candidate_round_and_none_without_a_history(self):
+        rounds = lambda record, kind=render.PREVIEW: render.load_rounds(self.root, kind, record)[0]
+        self.assertEqual(render.page_name(render.PREVIEW, self.ids[2], rounds(self.record())), 'diff-preview-R3-%s.html' % self.ids[2])
+        self.assertEqual(render.page_name(render.PREVIEW, self.ids[1], rounds(self.record(2))), 'diff-preview-R2-%s.html' % self.ids[1])
+        sealed = dict(self.record(), id='s' * 32)
+        self.assertEqual(render.page_name(render.SEALED, 's' * 32, rounds(sealed, render.SEALED)), 'diff-sealed-R3-%s.html' % ('s' * 32))
+        moved = dict(sealed, tree=self.parent)  # a sealed tree no preview has: the page's own next round
+        self.assertEqual(render.page_name(render.SEALED, 's' * 32, rounds(moved, render.SEALED)), 'diff-sealed-R4-%s.html' % ('s' * 32))
+        self.assertEqual(render.page_name(render.PREVIEW, self.ids[2], None), 'diff-preview-%s.html' % self.ids[2])
+        text = self.page()
+        self.assertIn('<title>Diff preview R3: demo_job</title>', text)
+        self.assertIn('<strong>PREVIEW R3 of demo_job (no approval)</strong>', text)
+        sealed_page = render.build(self.root, render.SEALED, sealed, None, [], rounds(sealed, render.SEALED), None)
+        self.assertIn('<title>Diff sealed R3</title>', sealed_page)
+        self.assertIn('<strong>SEALED REVIEW R3</strong>', sealed_page)
+
     def test_without_a_history_the_page_says_so_and_is_the_plain_comparison_with_the_parent(self):
         for path in self.review.glob('history-*.json'):
             path.unlink()
@@ -1244,15 +1261,18 @@ class RoundsTest(RoundsFixture):
         envelope = json.loads(path.read_text(encoding='utf-8'))
         envelope['body']['tree'] = self.trees[2]
         path.write_text(json.dumps(envelope), encoding='utf-8')
-        entries, problems = render.read_history(self.root, self.review, self.record())
+        entries, problems, carried = render.read_history(self.root, self.review, self.record())
         self.assertEqual([e['seq'] for e in entries], [2, 3])
         self.assertIn('edited', problems[0])
+        self.assertEqual(carried, {})  # an edited record is not placed
         (self.review / ('history-%s.json' % self.ids[1])).write_text(self.sign(dict(self.entries[1], parent='0' * 40)), encoding='utf-8')
-        self.assertIn('another parent', render.read_history(self.root, self.review, self.record())[1][1])
+        _, problems, carried = render.read_history(self.root, self.review, self.record())
+        self.assertIn('another parent', problems[1])
+        self.assertEqual(carried, {self.ids[1]: 2})  # authentic and of this mission: what a carry leaves
 
     def test_a_history_record_nested_too_deeply_is_refused_alone_and_its_round_is_unavailable(self):
         (self.review / ('history-%s.json' % self.ids[1])).write_text('[' * 200000, encoding='utf-8')
-        entries, problems = render.read_history(self.root, self.review, self.record())
+        entries, problems, _ = render.read_history(self.root, self.review, self.record())
         self.assertEqual(([e['seq'] for e in entries], problems), ([1, 3], ['history-%s.json: nested too deeply to be parsed' % self.ids[1]]))
         rounds, reason = render.load_rounds(self.root, render.PREVIEW, self.record())
         self.assertEqual([(r['number'], r['available']) for r in rounds], [(1, True), (2, False), (3, True)])
@@ -1260,14 +1280,16 @@ class RoundsTest(RoundsFixture):
         (self.review / ('review-%s.md' % self.ids[0])).write_text('findings\n')  # round 1 is reviewed and verifies
         plan = self.plan()  # round 2 was reviewed too, so round 1 is no baseline: it could hide a revert made since round 2
         self.assertEqual((plan['since'], plan['since_gone']['number']), (None, 2))
-        self.assertIn('cannot be compared', self.page())
+        text = self.page()
+        self.assertIn('R2 may be the last reviewed preview: it cannot be compared', text)  # its record is refused: not known to be reviewed
+        self.assertNotIn('The last reviewed preview, R2', text)
         (self.review / ('review-%s.md' % self.ids[1])).unlink()  # no findings file without a verified record: round 1 is the baseline
         self.assertEqual((self.plan()['since']['number'], self.plan()['since_gone']), (1, None))
 
     def test_a_history_of_another_checkout_is_refused(self):
         (self.root / '.git' / 'governance' / 'receipt.key').write_bytes(b'x' * 32)
-        entries, problems = render.read_history(self.root, self.review, self.record())
-        self.assertEqual((entries, len(problems)), ([], 3))
+        entries, problems, carried = render.read_history(self.root, self.review, self.record())
+        self.assertEqual((entries, len(problems), carried), ([], 3, {}))
 
     def test_the_default_base_is_the_last_reviewed_preview_else_the_previous_one_else_the_parent(self):
         plan = self.plan()
@@ -1531,13 +1553,46 @@ class ReviewFindingsTest(RoundsFixture):
         self.assertIn('The last reviewed preview, R2, cannot be compared', text)
         self.assertNotIn('changed since R1', text)
 
+    def test_a_findings_file_for_a_preview_without_a_record_leaves_no_baseline_even_without_a_missing_round(self):
+        (self.review / ('review-%s.md' % ('9' * 32))).write_text('findings\n', encoding='utf-8')  # its record was never written: no gap in the numbers
+        plan = self.plan()
+        self.assertEqual((plan['since'], plan['since_gone'], plan['since_unknown']), (None, None, True))  # R2 does not stand in, as review_step.py refuses it
+        text = self.page()
+        self.assertIn('the last reviewed preview is not known and no file is marked as changed since a review', text)
+        self.assertNotIn('changed since R2', text)
+
+    def test_only_plain_files_named_review_with_a_preview_id_count_as_findings(self):
+        (self.review / 'review-notes.md').write_text('x\n', encoding='utf-8')
+        (self.review / ('review-%s.md' % ('A' * 32))).write_text('x\n', encoding='utf-8')  # upper case is not a preview id
+        (self.review / ('review-%s.md.bak' % ('9' * 32))).write_text('x\n', encoding='utf-8')
+        (self.review / ('review-%s.md' % ('8' * 32))).mkdir()
+        plan = self.plan()
+        self.assertFalse(plan['since_unknown'])
+        self.assertEqual(plan['since']['number'], 2)
+
+    def test_a_reviewed_preview_made_before_a_carry_is_placed_and_never_compared(self):
+        moved = dict(self.entries[0], parent='c' * 40)  # R1 was made on the parent before a carry, and reviewed
+        self.save(moved)
+        (self.review / ('review-%s.md' % self.ids[0])).write_text('findings\n', encoding='utf-8')
+        rounds, reason = render.load_rounds(self.root, render.PREVIEW, self.record())
+        self.assertEqual([(r['number'], bool(r.get('missing')), bool(r.get('maybe_reviewed'))) for r in rounds], [(1, True, True), (2, False, False), (3, False, False)])
+        self.assertIn('another parent', reason)
+        plan = self.plan(rounds)
+        self.assertEqual((plan['since']['number'], plan['since_unknown']), (2, False))  # R2, reviewed after the carry, is the baseline
+        (self.review / ('review-%s.md' % self.ids[1])).unlink()
+        plan = self.plan()
+        self.assertEqual((plan['since'], plan['since_gone']['number'], plan['since_unknown']), (None, 1, False))  # only R1 was reviewed: it is named, not compared
+        self.assertIn('The last reviewed preview, R1, cannot be compared', self.page())
+
 
 class PreviewHistoryRunTest(RoundsFixture):
     def test_the_command_writes_a_page_with_the_rounds_beside_the_record(self):
         path = self.review / 'preview-3.json'
         path.write_text(self.sign(self.record()), encoding='utf-8')
         args = type('A', (), {'repo': str(self.root), 'preview': path, 'job': 'demo_job', 'output_dir': None})
-        text = render.run_preview(args).read_text(encoding='utf-8')
+        target = render.run_preview(args)
+        self.assertEqual(target.name, 'diff-preview-R3-%s.html' % self.ids[2])  # the written page carries the round, not only page_name
+        text = target.read_text(encoding='utf-8')
         self.assertIn('id="mode-b"', text)
         self.assertIn('3 previews of the mission up to this candidate (R1, R2, R3)', text)
 
@@ -1546,7 +1601,9 @@ class PreviewHistoryRunTest(RoundsFixture):
         original = render.load_sealed
         render.load_sealed = lambda repo: (packet, 's' * 64)
         self.addCleanup(setattr, render, 'load_sealed', original)
-        text = render.run_sealed(type('A', (), {'repo': str(self.root), 'job': None, 'output_dir': None})).read_text(encoding='utf-8')
+        target = render.run_sealed(type('A', (), {'repo': str(self.root), 'job': None, 'output_dir': None}))
+        self.assertEqual(target.name, 'diff-sealed-R3-%s.html' % ('s' * 32))
+        text = target.read_text(encoding='utf-8')
         self.assertIn('SEALED REVIEW', text)
         self.assertIn('id="mode-b"', text)
 
