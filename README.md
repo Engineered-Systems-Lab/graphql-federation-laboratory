@@ -110,6 +110,7 @@ The governance framework was taken in these commits of this repository:
 | Comitas 0.10.1 | `2e4e06d50bcf9a80326668ce7e3d8337cb86197b` | comitas commit `e2fcce8df20c0bc6e52aa55accc0625f6873040c` |
 | Comitas 0.10.2 | `dc6eafcdb2c32bda53aef4be4b3cf2676278b0f3` | comitas commit `b9f283455a379edb99c2494b829c1abc63b3d63b` |
 | Comitas 0.11.1 | `b98d305452add08f350c90d3a1b2fbf8fdaedd49` | comitas commit `e986b8c825d08c6929813f1fb14abf1e051e1263` |
+| Comitas 0.11.2 | `da8b95b241d1906e4b9ebbbcda7a4872be8a113e` | comitas commit `76647acd363e1b6f68eb71da40e4ce2b069c482d` |
 
 ## Contributions
 
@@ -117,13 +118,13 @@ External contributions are not accepted at this time. Please do not submit code 
 
 ## License
 
-Copyright (c) 2026 Gustavo Cavallin. The whole repository is licensed under the PolyForm Noncommercial License 1.0.0 ([LICENSE](LICENSE), with its Required Notice in the first line; [governance/NOTICE](governance/NOTICE) for copies of `governance/`), as decided in [D075](project-governance/DECISIONS.md#d075---polyform-noncommercial-for-the-whole-repository-2026-12-06-accepted):
+Copyright (c) 2026 Gustavo Leonardo Cavallin. The whole repository is licensed under the PolyForm Noncommercial License 1.0.0 ([LICENSE](LICENSE), with its Required Notice in the first line; [governance/NOTICE](governance/NOTICE) for copies of `governance/`), as decided in [D075](project-governance/DECISIONS.md#d075---polyform-noncommercial-for-the-whole-repository-2026-12-06-accepted):
 
 - **What it covers.** Everything in the repository: the code, and also the data and the documents. That includes the governance framework (`governance/` and the starter files of the template that remain), the legacy systems and their datasets, the federation layer, the study with its corpora, evidence and analyses, the documents, the development log and the project's own governance files.
 - **What it permits.** Anyone may use, copy, change and distribute this material for a purpose the license permits: personal use for research, experiment, testing or study without any anticipated commercial application, and use by a noncommercial organization, such as an educational institution or a public research organization, whatever the source of its funding. Other uses, commercial use among them, need a separate permission from the licensor. Copies must keep the license terms (or their URL) and the Required Notice line, as the license requires.
 - **Earlier commits.** These terms also apply to the repository's earlier commits. From commit `3c0d19f1cb80016e3705711857798ec38f276880` until this change, the README offered only an evaluation permission for everything outside the governance framework.
 - **What it does not cover.** Third-party software and material keep their own licenses, and the Star Trek names and marks belong to their owners (see below); this license grants no rights in them.
-- **How to cite.** If you reuse this material in research, please cite this repository and the commit you used. A DOI for a citable snapshot will be added here later.
+- **How to cite.** If you reuse this material in research, please cite this repository and the commit you used. The v1.0.0 snapshot (commit `27049eb7447d4cf2e25b874a3c7c095fe4097765`) has the DOI [10.5281/zenodo.24892765](https://doi.org/10.5281/zenodo.24892765), and the concept DOI [10.5281/zenodo.24892764](https://doi.org/10.5281/zenodo.24892764) covers all versions.
 
 This summary is not legal advice; the license text in [LICENSE](LICENSE) governs.
 

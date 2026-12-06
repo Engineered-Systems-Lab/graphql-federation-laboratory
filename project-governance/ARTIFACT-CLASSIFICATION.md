@@ -8,6 +8,7 @@ The template ships the rows of its own documents. A project that starts from it 
 
 | Path | Class | Profile | Boundary | Bound | Invariants | Subclass | Reachable | Approval-sensitivity |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `CITATION.cff` | record | record-only | - | - | - | - | - | - |
 | `LICENSE` | record | record-only | - | - | - | - | - | - |
 | `README.md` | record | record-only | - | - | guidance | - | yes | - |
 | `devlog/*.md` | record | record-only | - | - | - | devlog | - | - |

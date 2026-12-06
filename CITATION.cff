@@ -1,0 +1,11 @@
+cff-version: 1.2.0
+message: "If you reuse this material in research, please cite it as below, with the commit you used."
+type: software
+title: "GraphQL Federation Laboratory"
+authors:
+  - family-names: "Cavallin"
+    given-names: "Gustavo Leonardo"
+    orcid: "https://orcid.org/0009-0001-1790-1097"
+doi: "10.5281/zenodo.24892764"
+license: "PolyForm-Noncommercial-1.0.0"
+repository-code: "https://github.com/Engineered-Systems-Lab/graphql-federation-laboratory"
