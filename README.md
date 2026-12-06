@@ -117,12 +117,15 @@ External contributions are not accepted at this time. Please do not submit code 
 
 ## License
 
-Copyright (c) 2026 Gustavo Cavallin. Two sets of terms apply, by file:
+Copyright (c) 2026 Gustavo Cavallin. The whole repository is licensed under the PolyForm Noncommercial License 1.0.0 ([LICENSE](LICENSE), with its Required Notice in the first line; [governance/NOTICE](governance/NOTICE) for copies of `governance/`), as decided in [D075](project-governance/DECISIONS.md#d075---polyform-noncommercial-for-the-whole-repository-2026-12-06-accepted):
 
-- **The governance framework**: everything retained from the template, which is `governance/` and the starter files of the template that remain in this repository, is licensed under the PolyForm Noncommercial License 1.0.0 ([LICENSE](LICENSE), with its Required Notice in the first line; [governance/NOTICE](governance/NOTICE) for copies of `governance/`).
-- **Everything else** (the legacy systems, the federation layer, the study, the documents, the development log and the project's own governance files): all rights reserved, except this **evaluation permission**: anyone, including prospective employers and clients, may view this repository, build it and run it locally to evaluate the author's work. The permission does not include copying, redistribution, modification for another use, offering it as a service, or any commercial use.
+- **What it covers.** Everything in the repository: the code, and also the data and the documents. That includes the governance framework (`governance/` and the starter files of the template that remain), the legacy systems and their datasets, the federation layer, the study with its corpora, evidence and analyses, the documents, the development log and the project's own governance files.
+- **What it permits.** Anyone may use, copy, change and distribute this material for a purpose the license permits: personal use for research, experiment, testing or study without any anticipated commercial application, and use by a noncommercial organization, such as an educational institution or a public research organization, whatever the source of its funding. Other uses, commercial use among them, need a separate permission from the licensor. Copies must keep the license terms (or their URL) and the Required Notice line, as the license requires.
+- **Earlier commits.** These terms also apply to the repository's earlier commits. From commit `3c0d19f1cb80016e3705711857798ec38f276880` until this change, the README offered only an evaluation permission for everything outside the governance framework.
+- **What it does not cover.** Third-party software and material keep their own licenses, and the Star Trek names and marks belong to their owners (see below); this license grants no rights in them.
+- **How to cite.** If you reuse this material in research, please cite this repository and the commit you used. A DOI for a citable snapshot will be added here later.
 
-Third-party software and material keep their own licenses (see below). This summary is not legal advice.
+This summary is not legal advice; the license text in [LICENSE](LICENSE) governs.
 
 ## Third-party and fan material
 

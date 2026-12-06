@@ -69,6 +69,7 @@ D001 to D049 were carried from the lab's register at lab commit `0f9b1dbd416bc90
 | D072 | 2026-11-10 | Accepted | [Study 3 decision 5: study 2's guide, unchanged](#d072---study-3-decision-5-study-2s-guide-unchanged-2026-11-10-accepted) |
 | D073 | 2026-11-10 | Accepted | [Study 3 decision 6: legacy load, descriptive](#d073---study-3-decision-6-legacy-load-descriptive-2026-11-10-accepted) |
 | D074 | 2026-11-10 | Accepted | [Study 3 decision 8: strand 1 only, strand 2 postponed](#d074---study-3-decision-8-strand-1-only-strand-2-postponed-2026-11-10-revised-2026-11-17-accepted) |
+| D075 | 2026-12-06 | Accepted | [PolyForm Noncommercial for the whole repository](#d075---polyform-noncommercial-for-the-whole-repository-2026-12-06-accepted) |
 
 ## D014 freeze status (2026-09-30)
 
@@ -518,3 +519,14 @@ Decision 6 of the lead developer for Abstraction ladder study 3, answered on 202
 ## D074 - Study 3 decision 8: strand 1 only, strand 2 postponed (2026-11-10, revised 2026-11-17, Accepted)
 
 Decision 8 of the lead developer for Abstraction ladder study 3, answered on 2026-11-10 as "I think I will go sequential" and revised on 2026-11-17 as "Record it: postpone strand 2 until study 3 is complete"; recorded in the study's decision record, which stays private in the provenance repository with study 3's working notes; recorded as a project decision on 2026-11-22, at the freeze (the Job `study3_freeze`). The first decision: strand 1 through its run and report, then strand 2. The revision: study 3 ends with strand 1 (its frozen plan, run, analysis and report). Strand 2 is postponed until study 3 is complete and is no longer part of it; it stays an unscheduled plan in the private provenance repository, a later study of its own if it is ever taken up. There is no combined report: study 3's report covers strand 1 only and names strand 2 as postponed. The lead developer's reason: an end to the study 1, 2 and 3 work rather than more questions now. The [frozen analysis plan](../study/analysis3/PLAN.md) is strand 1's. See [the explanatory rationale](RATIONALE.md#study-3-design-d068-d074).
+
+## D075 - PolyForm Noncommercial for the whole repository (2026-12-06, Accepted)
+
+Decided by the lead developer on 2026-12-06, as the choices R1 to R5 of the Job `research_use_terms`, each answered one at a time in the Coordinator session: R1 "PolyForm for all", R2 "Whole repository", R3 "Earlier commits too", R4 "Lab now, DOI later" and R5 "Yes, add D075"; recorded as a project decision the same day (the Job `research_use_terms`).
+
+- **The license.** The whole repository, its code, data and documents alike, is licensed under the PolyForm Noncommercial License 1.0.0, the text already in `LICENSE` with its Required Notice. This replaces the earlier terms for everything outside the governance framework: all rights reserved, except an evaluation permission to view, build and run the repository locally, as the README stated them from commit `3c0d19f1cb80016e3705711857798ec38f276880`. The governance framework keeps the license it already had.
+- **What stays outside it.** Third-party software and material keep their own licenses, and the Star Trek names and marks belong to their owners; the license grants no rights in them.
+- **Earlier commits.** The terms also apply to the repository's earlier commits.
+- **Citation.** Reusers are asked to cite this repository and the commit they used; a DOI is added to the README once a citable snapshot exists.
+
+The README's [License](../README.md#license) section states the terms. `LICENSE`, `governance/NOTICE` and the README's third-party section are unchanged. No decision recorded the license before this one. See [the explanatory rationale](RATIONALE.md#research-use-terms-d075).

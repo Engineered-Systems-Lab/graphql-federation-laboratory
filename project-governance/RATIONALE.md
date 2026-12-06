@@ -77,6 +77,7 @@ The rows and sections for D001 to D049 were carried from the lab's rationale (th
 | D074 | explicit | The lead developer's reason: an end to the study 1, 2 and 3 work rather than more questions now; see Study 3 design. |
 | D041 page totals revision | explicit | The lead developer chose option (a) of G1 to G4 in their own words (page fields with totals, the old lists deprecated, Personnel untouched, the reference code unchanged, the motive stated); the development failures that motivated it are source-stated; see Federation graph page totals. |
 | D071 scored-set extension | explicit | The lead developer asked to resolve which of two committed sources names study 3's scored set, as a dated extension to D071; the corpus Job's decisions C2, C3 and C7, taken before the freeze, give the full list; see Study 3 scored set. |
+| D075 | explicit | The lead developer is willing to permit research use, which the study 3 paper's data availability statement needs, and chose the license the repository already carries for all of it; see Research-use terms. |
 
 ## Fair comparisons: D002, D003, D005, D006
 
@@ -713,3 +714,31 @@ No revisit condition supplies execution authority.
 **Evidence.** D071 and [the extension](DECISIONS.md#d071-scored-set-extension-2026-11-26); [corpus 3](../study/corpus3/README.md#files); the [freeze record](../study/evidence/study-3-freeze/freeze-record-20261122.json), with the SHA-256 of `tasks.json`; [section 3 of the frozen analysis plan](../study/analysis3/PLAN.md#3-which-runs-count); the [design page](../docs/STUDY-3-DESIGN.md#the-corpus); the machine-local Job record of `study3_scored_set`, read at main `7218cf5`. The corpus Job's decision record stays private in the provenance repository. This explanation grants no approval and implements nothing.
 
 **Revisit when.** A later study is designed with a scored set of its own, or a source is found that contradicts the decisions' text.
+
+## Research-use terms: D075
+
+**Rationale status.** Explicit.
+
+**Decision / what we do.** License the whole repository, its code, data and documents alike, under the PolyForm Noncommercial License 1.0.0, with third-party material and the Star Trek names and marks excepted; apply the terms to the earlier commits too; ask reusers to cite the repository and the commit, with a DOI to follow.
+
+**Why.** The reasons are labeled by who gave them.
+- Supplied by the lead developer: the permission itself, in their answer as the author to item A29 of the study 3 paper's open items, "I am ok to grant permission for research use", which the paper's request to the laboratory quotes; and the choices R1 to R5, in the words [D075](DECISIONS.md#d075---polyform-noncommercial-for-the-whole-repository-2026-12-06-accepted) quotes, answered one at a time on 2026-12-06.
+- Source-stated (the paper's request, as the Job's approved scope gives it): the study 3 paper needs a data availability statement; the journal encourages open licenses that permit reuse and asks the statement to describe any conditions for reuse. Under the earlier terms a reader could rerun study 3 as it is, but could not copy or adapt it, for example with other models, another corpus or another router.
+- Source-stated (the Coordinator's recommendations in the Job's scope): R1, one known license that the repository already carries, which names research and permits copying, distribution and changes for noncommercial purposes, and needs no file-by-file classification; R2, the whole repository is simpler to state, and excluded parts would be hard to justify; R4, the DOI does not exist yet, and the snapshot will be made from this commit or a later one; R5, a license change explains how the laboratory may be used, and no decision recorded the license before.
+
+**Alternatives.** Decided by the lead developer on 2026-12-06, one at a time.
+- R1: PolyForm Noncommercial for the code and CC BY-NC 4.0 for the data and documents, with every file classified (b), and a custom research-use permission beside the evaluation permission (c), not chosen.
+- R2: only what the paper relies on, `study/`, `uss-enterprise/`, `federation/`, `docs/`, `devlog/` and the decision records (b), not chosen.
+- R3: the terms from the commit that adds them, with earlier commits keeping their published terms (a), recommended by the Coordinator and not chosen: the lead developer chose (b), so earlier commits are covered too.
+- R4: citing the paper and the snapshot's DOI with a "How to cite" line (a), not chosen: under (b) the DOI is added once it exists, and nothing was decided about citing the paper; the license's Required Notice only (c), not chosen.
+- R5: the README only, with no decision (b), not chosen.
+
+**Tradeoffs or costs.** Agent-reasoned unless marked.
+- A noncommercial license is not an open license in the usual sense of the term, so a journal or repository that asks for an open license may treat these terms as a restriction; the data availability statement has to describe the condition.
+- PolyForm Noncommercial is written for software; applied to data and documents it is less usual than a Creative Commons license, which R1 (b) would have used at the cost of classifying every file.
+- The README of an earlier commit from `3c0d19f1cb80016e3705711857798ec38f276880` on still shows the evaluation permission, so a reader of such a commit learns of the wider terms only from a later one.
+- Citation is a request, not a condition of the license; the license's own condition is that copies keep its terms and the Required Notice line.
+
+**Evidence.** The README's [License](../README.md#license) section; `LICENSE`; the earlier terms, written in commit `3c0d19f1cb80016e3705711857798ec38f276880`; the machine-local Job record of `research_use_terms`, read at main `1f8e3a4`, with the request, the facts and the choices R1 to R6. The paper's request and the Coordinator's scope stay private, outside this repository. This explanation is not legal advice, grants no approval and implements nothing.
+
+**Revisit when.** The DOI exists and the README gains its citation line; someone asks for a commercial use or another license; or third-party material enters under terms that this summary does not cover.
