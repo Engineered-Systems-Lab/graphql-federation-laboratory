@@ -75,7 +75,7 @@ The gates of every other component are named in the project's checkpoint policy 
 ## Limitations
 
 - In study 1 and gamma-prime-1, the study's Missions was a simulator, not the Oracle-backed Missions service ([the report's correction](docs/AGENT-STUDY-REPORT.md#correction-2026-10-21-the-study-testbed)).
-- The stack's default Missions is a stub serving the released dataset; the real-service mode (Missions on Oracle) has not been run in this repository.
+- The stack's default Missions is a stub serving the released dataset; the real-service mode (Missions on Oracle) has not been run in this repository. That was true when written, on 2026-10-26, at commit `b079a20`, whose devlog entry records that the real-service mode was not run ([the entry](devlog/2026-10-26T1706Z-stack-assets-database-in-memory-runtime-checkpoint.md)), and stopped being true with study 2: study 2's backend preflight ([its devlog entry](devlog/2026-11-01T0144Z-study2-backend-preflight.md)) and scored run ([the study 2 report](docs/STUDY-2-REPORT.md)), and study 3's preflight ([its devlog entry](devlog/2026-11-20T1835Z-study3-preflight.md)) and scored run ([the study 3 report](docs/STUDY-3-REPORT.md)), ran on the Oracle-backed Missions service (later context, 2026-12-07).
 - The raw study bundles stay outside the repository and are cited by checksum, so the analysis cannot be reproduced without them.
 - The container limits are provisional: they wait for the benchmark environment record.
 - Crew & Personnel v1 is frozen and deprecated: it stays readable and runnable as a reference, and no new work builds on it.
